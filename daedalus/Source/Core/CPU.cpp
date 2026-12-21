@@ -28,6 +28,7 @@ void Dynarec_InvalidateAll();
 #endif
 #ifdef DAEDALUS_DC
 #include <kos/dbgio.h>
+#include <arch/timer.h>
 #endif
 #include "Registers.h"					// For REG_?? defines
 #include "RSP_HLE.h"
@@ -911,6 +912,20 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 			CPU_AddEvent(VI_INTR_CYCLES, CPU_EVENT_VBL);
 
 			gVerticalInterrupts++;
+#ifdef DAEDALUS_DC
+			// Limiteur : ne pas depasser 50/60 Hz quand la machine est en avance
+			{
+				static u64 next = 0;
+				u64 t = timer_us_gettime64();
+				u32 period = u32( gTvRefreshFrequency * 1000000.0f );
+				if( g_bSpeedSync )
+				{
+					if( next > t && next - t < 100000 ) while( timer_us_gettime64() < next ) ;
+					else if( t > next + 100000 || next > t ) next = t;
+				}
+				next += period;
+			}
+#endif
 #ifdef DAEDALUS_DC
 			// Mesure de vitesse : VI/s (60 = pleine vitesse) et images/s
 			{

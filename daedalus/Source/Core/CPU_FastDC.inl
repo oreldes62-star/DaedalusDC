@@ -77,6 +77,7 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 				SH4::sEnter( code, count );
 				if( SH4::sRet.kind == SH4::K_LINK ) SH4::sLinks++; else if( SH4::sRet.kind == SH4::K_MISS ) SH4::sMiss++;
 				count = SH4::sRet.count; pc = SH4::sRet.pc;
+				if( gCPUState.StuffToDo ) { FC_SYNC(); CPU_SetPC( pc ); if( count <= 0 ) CPU_HANDLE_COUNT_INTERRUPT(); return; }
 				link = SH4::sRet.kind == SH4::K_LINK ? SH4::sRet.link : NULL;
 				if( ( pc - 0x80000000u ) >= gRamSize )
 				{

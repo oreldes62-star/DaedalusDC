@@ -227,6 +227,8 @@ public:
 
     void InitBlendMode();
     void RecompileHeader();
+	void UpdateCombiner();
+	inline void WriteVertex( pvr_vertex_t * d, const N64VERTEX * v, u32 flags );
 
 	// Returns TRUE if ok, FALSE if clipped
 	bool TestTri(u32 dwV0, u32 dwV1, u32 dwV2);
@@ -329,6 +331,12 @@ protected:
 	u8			m_pVertexBuffer[TR_BUFFER_SIZE];
 	u8*			m_pVertexBufferPtr;
     
+	// Combinateur : couleur = (kMul0 + shade*kMul1) * texture + (kOfs0 + shade*kOfs1)
+	enum ECombine { CMB_MODULATE, CMB_SHADE, CMB_GENERAL, CMB_DECALALPHA, CMB_RAW };
+	ECombine	mCombine;
+	bool		mTexAlpha, mUseTexture, mUseOffset, mBatchRect;
+	s32			kMul0[4], kMul1[4], kOfs0[4], kOfs1[4];		// virgule fixe 8 bits, ordre R G B A
+
     // Polygon-Header
     pvr_poly_cxt_t  cxt;
     pvr_poly_hdr_t  hdr;

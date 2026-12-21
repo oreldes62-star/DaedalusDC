@@ -27,6 +27,8 @@ static u16 *	sStart = NULL;
 static SEntry	sTable[ JIT_HASH ] __attribute__((aligned(32)));
 static SRet		sRet __attribute__((aligned(32)));
 static u8		sPage[ 1024 ];
+static SEntry	sAll[ 16384 ];		// tous les blocs : sTable n'en est que le cache direct
+static u32		sNAll = 0;
 static bool		sAny = false;
 static u32 *	sLastLink = NULL;
 static u32		sExit[4], sIndirect;
@@ -271,6 +273,8 @@ static int Class( u32 op )
 	case 32: case 33: case 35: case 36: case 37: case 40: case 41: case 43: case 55: case 63:
 	case 49: case 57: return 1;
 	case 24: case 25: return 2;
+	case 47: return ( iRT & 3 ) ? 1 : 0;		// CACHE : seules les operations cache I comptent
+	case 16: return iRS == 0 && iRD != C0_COUNT && iRD != C0_RAND ? 2 : 0;	// MFC0
 	case 53: case 61: return ( sFpuBits & 4 ) ? 0 : 1;
 	case 17:
 		switch( iRS )
@@ -292,7 +296,7 @@ static int Dest( u32 op )	// registre entier ecrit (0 : aucun)
 	u32 o = op >> 26;
 	if( o == 0 ) return ( ( op & 63 ) >= 24 && ( op & 63 ) <= 31 ) || ( op & 63 ) == 17 || ( op & 63 ) == 19 ? 0 : iRD;
 	if( ( o >= 8 && o <= 15 ) || o == 24 || o == 25 || ( o >= 32 && o <= 37 ) || o == 55 ) return iRT;
-	if( o == 17 && iRS <= 2 ) return iRT;
+	if( ( o == 17 && iRS <= 2 ) || ( o == 16 && iRS == 0 ) ) return iRT;
 	return 0;
 }
 static bool Reads( u32 op, int m )
@@ -344,6 +348,7 @@ static void CallHandler( u32 op )
 	CPU_Instruction f = R4300Instruction[ op >> 26 ];
 	if( ( op >> 26 ) == 0 ) f = R4300SpecialInstruction[ op & 63 ];
 	else if( ( op >> 26 ) == 17 ) f = R4300_CoPro1;
+	else if( ( op >> 26 ) == 16 ) f = R4300_CoPro0;
 	Lit( (u32)f, 1 );
 	E( 0x410B ); NOP();
 	Forget();
@@ -719,6 +724,7 @@ static void Reset()
 	memset( sTable, 0, sizeof( sTable ) );
 	for( int i = 0; i < JIT_HASH; i++ ) sTable[i].pc = 1;
 	memset( sPage, 0, sizeof( sPage ) );
+	memset( sAll, 0, sizeof( sAll ) ); sNAll = 0;
 	sP = sStart; sNLit = 0; sNStub = 0; sAny = false; sLastLink = NULL;
 	sFlushes++;
 }
@@ -775,14 +781,15 @@ static bool Init()
 
 static u32 Compile( const u32 pc0, const u32 * ip )
 {
-	if( (u8 *)sP > sBuf + JIT_BYTES - 16384 ) Reset();
+	if( (u8 *)sP > sBuf + JIT_BYTES - 16384 || sNAll > 12000 ) Reset();
 	SEntry & e = sTable[ ( pc0 >> 2 ) & ( JIT_HASH - 1 ) ];
 	e.pc = pc0;
 	sPage[ ( pc0 >> 12 ) & 1023 ] = 1;
 
 	sFpuBits = ( g_qwCPR[0][C0_SR]._u32[0] >> 24 ) & 4;
 	const u32 first = ip[0];
-	if( IsBranch( first ) ? !Class( ip[1] ) || IsBranch( ip[1] ) : !Class( first ) )
+	const bool mtsr = ( first >> 26 ) == 16 && ( ( first >> 21 ) & 31 ) == 4 && ( ( first >> 11 ) & 31 ) == C0_SR;
+	if( mtsr ) ; else if( IsBranch( first ) ? !Class( ip[1] ) || IsBranch( ip[1] ) : !Class( first ) )
 	{
 		e.code = 1;
 		return 1;
@@ -822,6 +829,14 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 		continue;
 
 	stop:
+		if( ( op >> 26 ) == 16 && iRS == 4 && iRD == C0_SR )
+		{
+			// MTC0 SR : peut declencher une interruption, la boucle C verifie StuffToDo
+			sPin = 0;
+			CallHandler( op );
+			Lit( pc + 4, 4 ); Lit( sExit[ K_MISS ], 1 ); JMP( 1 ); ADDI( -( n + 1 ), 13 );
+			break;
+		}
 		if( n == 0 ) { sP = start; sNLit = 0; sNStub = 0; e.code = 1; return 1; }
 		FlushHi();
 		Lit( pc, 4 ); Lit( sExit[ K_INTERP ], 1 ); JMP( 1 ); ADDI( -n, 13 );
@@ -840,7 +855,17 @@ static inline u32 Find( u32 pc, const u32 * ip )
 {
 	SEntry & e = sTable[ ( pc >> 2 ) & ( JIT_HASH - 1 ) ];
 	if( e.pc == pc ) return e.code;
-	return Compile( pc, ip );
+	u32 h = ( ( pc >> 2 ) ^ ( pc >> 13 ) ) & 16383;
+	while( sAll[h].pc )
+	{
+		if( sAll[h].pc == pc ) { e = sAll[h]; return e.code; }
+		h = ( h + 1 ) & 16383;
+	}
+	u32 code = Compile( pc, ip );
+	h = ( ( pc >> 2 ) ^ ( pc >> 13 ) ) & 16383;		// Compile() a pu vider la table
+	while( sAll[h].pc ) h = ( h + 1 ) & 16383;
+	sAll[h].pc = pc; sAll[h].code = code; sNAll++;
+	return code;
 }
 } // namespace SH4
 

@@ -2,6 +2,7 @@
 #include <assert.h>
 #include "ultra_gbi.h"
 #include "PVRRenderer.h"
+#include "RDP.h"
 
 enum CycleType
 {
@@ -531,18 +532,170 @@ void PVRRenderer::InitBlendMode()
 	}
 }
 
+//*****************************************************************************
+// Combinateur RDP : on evalue (A-B)*C+D pour texture et shade valant 0 puis 1.
+// Le resultat etant lineaire en chacun, on obtient directement les facteurs du
+// PowerVR : couleur = texture * argb + oargb.
+//*****************************************************************************
+static inline f32 CombIn( u32 sel, int ch, f32 comb, f32 t, f32 sh, const f32 * prim, const f32 * env, f32 one, f32 other )
+{
+	switch( sel )
+	{
+	case 0: return comb;
+	case 1: case 2: return t;
+	case 3: return prim[ch];
+	case 4: return sh;
+	case 5: return env[ch];
+	case 6: return one;
+	}
+	return other;
+}
+
+void PVRRenderer::UpdateCombiner()
+{
+	mTexAlpha = true; mUseOffset = false;
+	mUseTexture = m_bTextureEnable && m_lpsTexture != NULL;
+
+	if( gRDPOtherMode.cycle_type == CYCLE_FILL )	{ mCombine = CMB_RAW; return; }
+	if( gRDPOtherMode.cycle_type == CYCLE_COPY )	{ mCombine = CMB_RAW; return; }
+
+	const u32 m0 = gRDPMux.cmd0, m1 = gRDPMux.cmd1;
+	const int cycles = gRDPOtherMode.cycle_type == CYCLE_2CYCLE ? 2 : 1;
+
+	// (TEXEL - SHADE) * TEXEL_ALPHA + SHADE : melange par l'alpha de la texture
+	if( mUseTexture && ( ( m0 >> 20 ) & 15 ) == 1 && ( m1 >> 28 ) == 4 && ( ( m0 >> 15 ) & 31 ) == 8 && ( ( m1 >> 15 ) & 7 ) == 4 )
+	{
+		mCombine = CMB_DECALALPHA;
+		return;
+	}
+
+	f32 prim[4], env[4];
+	for( int c = 0; c < 4; c++ )
+	{
+		static const int shift[4] = { 16, 8, 0, 24 };
+		prim[c] = (f32)( ( m_dwPrimitiveColor >> shift[c] ) & 255 ) * ( 1.0f / 255.0f );
+		env[c] = (f32)( ( m_dwEnvColor >> shift[c] ) & 255 ) * ( 1.0f / 255.0f );
+	}
+
+	f32 out[2][2][4];		// [texture][shade][canal]
+	for( int t = 0; t < 2; t++ ) for( int sh = 0; sh < 2; sh++ )
+	{
+		f32 cv[4] = { 0, 0, 0, 0 };
+		const f32 ft = (f32)t, fs = (f32)sh;
+		for( int k = 0; k < cycles; k++ )
+		{
+			const u32 ca = k ? ( m0 >> 5 ) & 15 : ( m0 >> 20 ) & 15, cb = k ? ( m1 >> 24 ) & 15 : ( m1 >> 28 ) & 15;
+			const u32 cc = k ? m0 & 31 : ( m0 >> 15 ) & 31, cd = k ? ( m1 >> 6 ) & 7 : ( m1 >> 15 ) & 7;
+			const u32 aa = k ? ( m1 >> 21 ) & 7 : ( m0 >> 12 ) & 7, ab = k ? ( m1 >> 3 ) & 7 : ( m1 >> 12 ) & 7;
+			const u32 ac = k ? ( m1 >> 18 ) & 7 : ( m0 >> 9 ) & 7, ad = k ? m1 & 7 : ( m1 >> 9 ) & 7;
+			f32 n[4];
+			for( int c = 0; c < 3; c++ )
+			{
+				f32 a = CombIn( ca, c, cv[c], ft, fs, prim, env, 1.0f, 0.0f );
+				f32 b = CombIn( cb, c, cv[c], ft, fs, prim, env, 0.0f, 0.0f );
+				f32 d = CombIn( cd, c, cv[c], ft, fs, prim, env, 1.0f, 0.0f );
+				f32 m;
+				if( cc < 6 ) m = CombIn( cc, c, cv[c], ft, fs, prim, env, 0.0f, 0.0f );
+				else if( cc >= 7 && cc <= 12 ) m = CombIn( cc - 7, 3, cv[3], ft, fs, prim, env, 0.0f, 0.0f );
+				else m = 0.0f;
+				n[c] = ( a - b ) * m + d;
+			}
+			f32 a = CombIn( aa, 3, cv[3], ft, fs, prim, env, 1.0f, 0.0f );
+			f32 b = CombIn( ab, 3, cv[3], ft, fs, prim, env, 1.0f, 0.0f );
+			f32 d = CombIn( ad, 3, cv[3], ft, fs, prim, env, 1.0f, 0.0f );
+			f32 m = ( ac >= 1 && ac <= 5 ) ? CombIn( ac, 3, 0.0f, ft, fs, prim, env, 0.0f, 0.0f ) : 0.0f;
+			n[3] = ( a - b ) * m + d;
+			for( int c = 0; c < 4; c++ ) cv[c] = n[c];
+		}
+		for( int c = 0; c < 4; c++ ) out[t][sh][c] = cv[c];
+	}
+
+	bool ofs = false, mul = false, plain = true, shade = true;
+	for( int c = 0; c < 4; c++ )
+	{
+		if( !mUseTexture )
+		{
+			// Sans texture : tout dans la couleur de base
+			kMul0[c] = (s32)( out[1][0][c] * 256.0f );
+			kMul1[c] = (s32)( ( out[1][1][c] - out[1][0][c] ) * 256.0f );
+			kOfs0[c] = kOfs1[c] = 0;
+		}
+		else
+		{
+			f32 o0 = out[0][0][c], o1 = out[0][1][c] - o0;
+			f32 u0 = out[1][0][c] - out[0][0][c], u1 = out[1][1][c] - out[0][1][c] - u0;
+			kOfs0[c] = (s32)( o0 * 256.0f ); kOfs1[c] = (s32)( o1 * 256.0f );
+			kMul0[c] = (s32)( u0 * 256.0f ); kMul1[c] = (s32)( u1 * 256.0f );
+		}
+		if( c < 3 && ( kOfs0[c] | kOfs1[c] ) ) ofs = true;
+		if( c < 3 && ( kMul0[c] | kMul1[c] ) ) mul = true;
+		if( kMul0[c] != 0 || kMul1[c] != 256 ) plain = false;
+	}
+	if( mUseTexture )
+	{
+		if( !( kMul0[3] | kMul1[3] ) )		// l'alpha ne depend pas de la texture
+		{
+			mTexAlpha = false;
+			kMul0[3] = kOfs0[3]; kMul1[3] = kOfs1[3];
+			plain = false;
+		}
+		if( !mul && !mTexAlpha )			// texture inutile
+		{
+			mUseTexture = false;
+			for( int c = 0; c < 3; c++ ) { kMul0[c] = kOfs0[c]; kMul1[c] = kOfs1[c]; }
+			ofs = false;
+		}
+	}
+	mUseOffset = ofs;
+	mCombine = plain && !ofs ? CMB_MODULATE : CMB_GENERAL;
+}
+
+static inline u32 CombPack( const s32 * k0, const s32 * k1, u32 col, bool alpha )
+{
+	s32 r = k0[0] * 255 + k1[0] * (s32)( ( col >> 16 ) & 255 );
+	s32 g = k0[1] * 255 + k1[1] * (s32)( ( col >> 8 ) & 255 );
+	s32 b = k0[2] * 255 + k1[2] * (s32)( col & 255 );
+	s32 a = alpha ? k0[3] * 255 + k1[3] * (s32)( col >> 24 ) : 0;
+	r >>= 8; g >>= 8; b >>= 8; a >>= 8;
+	if( (u32)r > 255 ) r = r < 0 ? 0 : 255;
+	if( (u32)g > 255 ) g = g < 0 ? 0 : 255;
+	if( (u32)b > 255 ) b = b < 0 ? 0 : 255;
+	if( (u32)a > 255 ) a = a < 0 ? 0 : 255;
+	return ( a << 24 ) | ( r << 16 ) | ( g << 8 ) | b;
+}
+
+inline void PVRRenderer::WriteVertex( pvr_vertex_t * d, const N64VERTEX * v, u32 flags )
+{
+	d->flags = flags;
+	d->x = v->pos.x;
+	d->y = v->pos.y;
+	d->z = v->rhw;
+	d->u = v->tu;
+	d->v = v->tv;
+	if( mCombine == CMB_GENERAL )
+	{
+		d->argb = CombPack( kMul0, kMul1, v->dcDiffuse, true );
+		d->oargb = mUseOffset ? CombPack( kOfs0, kOfs1, v->dcDiffuse, false ) : 0;
+	}
+	else
+	{
+		d->argb = v->dcDiffuse;
+		d->oargb = 0;
+	}
+}
+
 void PVRRenderer::RecompileHeader()
 {
     // Alpha-Blending bzw. Alpha-Test-Status aktualisieren
     InitBlendMode();
-    
+    UpdateCombiner();
     // Evtl. Alpha-Blending behandeln
     u32 list = PVR_LIST_OP_POLY;
     if(m_bAlphaBlendEnable || m_bAlphaTestEnable)
         list = PVR_LIST_TR_POLY;
 
     // Zwischen Polygonheader mit Textur und Polygonheader ohne Textur unterscheiden
-    if( m_bTextureEnable && m_lpsTexture != NULL )
+    if( mUseTexture )
         pvr_poly_cxt_txr(&cxt, list, PVR_TXRFMT_ARGB4444, m_lpsTexture->GetWidth(), m_lpsTexture->GetHeight(), m_lpsTexture->GetTexture()->GetData(), m_dwTexFilter);
     else
 		pvr_poly_cxt_col(&cxt, list);
@@ -582,7 +735,13 @@ void PVRRenderer::RecompileHeader()
 	}
 	
 	// Shading festlegen
-	cxt.txr.filter = mSmooth ? PVR_SHADE_GOURAUD : PVR_SHADE_FLAT;
+	cxt.gen.shading = mSmoothShade ? PVR_SHADE_GOURAUD : PVR_SHADE_FLAT;
+	cxt.gen.specular = mUseOffset ? PVR_SPECULAR_ENABLE : PVR_SPECULAR_DISABLE;
+	if( mUseTexture )
+	{
+		cxt.txr.env = mCombine == CMB_DECALALPHA ? PVR_TXRENV_DECAL : PVR_TXRENV_MODULATEALPHA;
+		cxt.txr.alpha = mTexAlpha ? PVR_TXRALPHA_ENABLE : PVR_TXRALPHA_DISABLE;
+	}
 
     // Header kompilieren
 	pvr_poly_compile(&hdr, &cxt);
@@ -757,98 +916,91 @@ inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu
 // Don't inline - it's too big with the transform macros
 void PVRRenderer::SetNewVertexInfo(u32 dwAddress, u32 dwV0, u32 dwNum)
 {
-    long nFogR, nFogG, nFogB, nFogA;
+	static matrix_t	mvp __attribute__((aligned(32)));
+	static matrix_t	mv __attribute__((aligned(32)));
+	const FiddledVtx * vert = (const FiddledVtx *)(g_pu8RamBase + dwAddress);
 
-	if (m_bFogEnable)
+	if( dwV0 >= MAX_VERTS ) return;
+	if( dwV0 + dwNum > MAX_VERTS ) dwNum = MAX_VERTS - dwV0;
+
+	// Produit ModelView * Projection par l'unite matricielle du SH4 (XMTRX)
+	memcpy( &mvp, &m_mProjection[m_dwProjectionTop], sizeof( matrix_t ) );
+	memcpy( &mv, &m_mModelView[m_dwModelViewTop], sizeof( matrix_t ) );
+	mat_load( &mvp );
+	mat_apply( &mv );
+	mat_store( &mvp );
+
+	const f32 px = mvp[0][3] + mvp[0][2], py = mvp[1][3] + mvp[1][2];
+	const f32 pz = mvp[2][3] + mvp[2][2], pw = mvp[3][3] + mvp[3][2];
+
+	// Comme le RSP : les lumieres passent dans le repere du modele, une fois par lot
+	f32 ldir[8][3];
+	f32 gx = 0, gy = 0, gz = 0, hx = 0, hy = 0, hz = 0;
+	const u32 num_lights = m_dwNumLights > 7 ? 7 : m_dwNumLights;
+	const bool texgen = m_bTextureGen && m_bLightingEnable;
+	if( m_bLightingEnable )
 	{
-		nFogR = RGBA_GETRED(m_dwFogColor);
-		nFogG = RGBA_GETGREEN(m_dwFogColor);
-		nFogB = RGBA_GETBLUE(m_dwFogColor);
-		nFogA = RGBA_GETALPHA(m_dwFogColor);
+		for( u32 l = 0; l < num_lights; l++ )
+		{
+			const tVector3 & d = mLights[l].Direction;
+			f32 x = mv[0][0] * d.x + mv[0][1] * d.y + mv[0][2] * d.z;
+			f32 y = mv[1][0] * d.x + mv[1][1] * d.y + mv[1][2] * d.z;
+			f32 z = mv[2][0] * d.x + mv[2][1] * d.y + mv[2][2] * d.z;
+			f32 q = x * x + y * y + z * z;
+			q = q > 0.0f ? frsqrt( q ) * ( 1.0f / 127.0f ) : 0.0f;
+			ldir[l][0] = x * q; ldir[l][1] = y * q; ldir[l][2] = z * q;
+		}
+		if( texgen )
+		{
+			f32 q = mv[0][0] * mv[0][0] + mv[1][0] * mv[1][0] + mv[2][0] * mv[2][0];
+			q = q > 0.0f ? frsqrt( q ) * ( 0.5f / 127.0f ) : 0.0f;
+			gx = mv[0][0] * q; gy = mv[1][0] * q; gz = mv[2][0] * q;
+			q = mv[0][1] * mv[0][1] + mv[1][1] * mv[1][1] + mv[2][1] * mv[2][1];
+			q = q > 0.0f ? frsqrt( q ) * ( 0.5f / 127.0f ) : 0.0f;
+			hx = mv[0][1] * q; hy = mv[1][1] * q; hz = mv[2][1] * q;
+		}
 	}
 
-
-	FiddledVtx * pVtxBase = (FiddledVtx*)(g_pu8RamBase + dwAddress);
-
-    // Projektionsmatrix in die interne Hardware-Matrix des Dreamcast kopieren
-    tMatrix matWorldProject = m_mModelView[m_dwModelViewTop] * m_mProjection[m_dwProjectionTop];
-    memcpy(&m_internal, &matWorldProject, sizeof(matrix_t));
-    mat_load(&m_internal);
-
-    // Clipping-Plane erstellen
-    tPlane pZNear( matWorldProject.m[0][3] + matWorldProject.m[0][2],
-                   matWorldProject.m[1][3] + matWorldProject.m[1][2],
-                   matWorldProject.m[2][3] + matWorldProject.m[2][2],
-                   matWorldProject.m[3][3] + matWorldProject.m[3][2] );
-
-	u32 i;
-	for (i = dwV0; i < dwV0 + dwNum; i++)
+	for( u32 i = dwV0; i < dwV0 + dwNum; i++, vert++ )
 	{
-		u32 dwFlags;
+		f32 x = (f32)vert->x, y = (f32)vert->y, z = (f32)vert->z, w = 1.0f;
+		m_vecUnProjected[i].x = x; m_vecUnProjected[i].y = y; m_vecUnProjected[i].z = z;
+		m_fDist[i] = x * px + y * py + z * pz + pw;
+		mat_trans_single4( x, y, z, w );
+		m_vecProjected[i].x = x; m_vecProjected[i].y = y; m_vecProjected[i].z = z;
+		m_fRHW[i] = w;
 
-		FiddledVtx & vert = pVtxBase[i - dwV0];
-
-		m_vecUnProjected[i].x = (float)vert.x;
-		m_vecUnProjected[i].y = (float)vert.y;
-		m_vecUnProjected[i].z = (float)vert.z;
-
-		m_fDist[i] = pZNear.distanceFrom(m_vecUnProjected[i]);
-
-		m_vecProjected[i].x = (float)vert.x;
-		m_vecProjected[i].y = (float)vert.y;
-		m_vecProjected[i].z = (float)vert.z;
-		m_fRHW[i] = 1.0f;
-
-		mat_trans_single4(m_vecProjected[i].x, m_vecProjected[i].y, m_vecProjected[i].z, m_fRHW[i]);
-
-        tVector3 vecTransformedNormal;		// Used only when m_bLightingEnable
-		if (m_bLightingEnable)
+		if( m_bLightingEnable )
 		{
-			tMatrix matWorld = m_mModelView[m_dwModelViewTop];
+			const f32 nx = (f32)vert->u0.norma.nx, ny = (f32)vert->u0.norma.ny, nz = (f32)vert->u0.norma.nz;
+			f32 r = mAmbientColour.x, g = mAmbientColour.y, b = mAmbientColour.z;
+			for( u32 l = 0; l < num_lights; l++ )
+			{
+				f32 c = nx * ldir[l][0] + ny * ldir[l][1] + nz * ldir[l][2];
+				if( c > 0.0f )
+				{
+					r += mLights[l].Colour.x * c;
+					g += mLights[l].Colour.y * c;
+					b += mLights[l].Colour.z * c;
+				}
+			}
+			u32 ir = r >= 1.0f ? 255 : (u32)(s32)( r * 255.0f );
+			u32 ig = g >= 1.0f ? 255 : (u32)(s32)( g * 255.0f );
+			u32 ib = b >= 1.0f ? 255 : (u32)(s32)( b * 255.0f );
+			m_dwVecCol[i] = RGBA_MAKE( ir, ig, ib, (u32)(u8)vert->u0.rgba.a );
 
-            // Normale transformieren
-            tVector3 model_normal((float)vert.u0.norma.nx, (float)vert.u0.norma.ny, (float)vert.u0.norma.nz);
-			vecTransformedNormal = model_normal.transformNormal( matWorld );
-			vecTransformedNormal = vecTransformedNormal.normalize();
-
-			// Do lighting
-			tColorF col = LightVert(vecTransformedNormal);
-			m_dwVecCol[i] = RGBA_MAKE((u8)(col.x * 255.0f), (u8)(col.y * 255.0f), (u8)(col.z * 255.0f), (u8)(col.w * 255.0f));
+			if( texgen )
+			{
+				m_vecTexture[i].x = 0.5f + nx * gx + ny * gy + nz * gz;
+				m_vecTexture[i].y = 0.5f - ( nx * hx + ny * hy + nz * hz );
+				continue;
+			}
 		}
 		else
-		{
-            // Vertex-Farbe direkt zuweisen
-            m_dwVecCol[i] = RGBA_MAKE(vert.u0.rgba.r, vert.u0.rgba.g, vert.u0.rgba.b, vert.u0.rgba.a);
-		}
+			m_dwVecCol[i] = RGBA_MAKE( vert->u0.rgba.r, vert->u0.rgba.g, vert->u0.rgba.b, vert->u0.rgba.a );
 
-		if (m_bTextureEnable)
-		{
-			// Update texture coords n.b. need to divide tu/tv by bogus scale on addition to buffer
-			tVector2 & t = m_vecTexture[i];
-
-			// If the vert is already lit, then there is no normal (and hence we
-			// can't generate tex coord)
-			if (m_bTextureGen && m_bLightingEnable)
-			{
-
-				tMatrix & matWV = m_mModelView[m_dwModelViewTop];
-				tVector3 & norm = vecTransformedNormal;
-
-				// Assign the spheremap's texture coordinates
-				t.x = (0.5f * ( 1.0f + ( norm.x*matWV.m[0][0] +
-					                     norm.y*matWV.m[1][0] +
-										 norm.z*matWV.m[2][0] ) ));
-
-				t.y = (0.5f * ( 1.0f - ( norm.x*matWV.m[0][1] +
-					                     norm.y*matWV.m[1][1] +
-										 norm.z*matWV.m[2][1] ) ));
-			}
-			else
-			{
-				t.x = (float)vert.tu * m_fTexScaleX;
-				t.y = (float)vert.tv * m_fTexScaleY;
-			}
-		}
+		m_vecTexture[i].x = (f32)vert->tu * m_fTexScaleX;
+		m_vecTexture[i].y = (f32)vert->tv * m_fTexScaleY;
 	}
 }
 
@@ -1055,106 +1207,25 @@ void PVRRenderer::StoreTris(N64VERTEX *v, u32 count)
 	// Zeiger auf den VertexBuffer speichern
 	pvr_vertex_t *vert = (pvr_vertex_t *)hdrPtr;
 
-	// Für alle Dreiecke ausführen
-    for( u32 i = 0; i < count / 3; i++ )
-    {
-        // Vertex mit Daten füllen
-        vert->x = v->pos.x;
-        vert->y = v->pos.y;
-        vert->z = v->rhw;
-        vert->u = v->tu;
-        vert->v = v->tv;
-        vert->argb = v->dcDiffuse;
-        vert->oargb = 0xff000000;
-        vert->flags = PVR_CMD_VERTEX;
-        
-		// Mit dem nächsten Vertex fortfahren
-        vert++;
-        v++;
-        
-        // Vertex mit Daten füllen
-        vert->x = v->pos.x;
-        vert->y = v->pos.y;
-        vert->z = v->rhw;
-        vert->u = v->tu;
-        vert->v = v->tv;
-        vert->argb = v->dcDiffuse;
-        vert->oargb = 0xff000000;
-        vert->flags = PVR_CMD_VERTEX;
-        
-		// Mit dem nächsten Vertex fortfahren
-        vert++;
-        v++;
-        
-        // Vertex mit Daten füllen
-        vert->x = v->pos.x;
-        vert->y = v->pos.y;
-        vert->z = v->rhw;
-        vert->u = v->tu;
-        vert->v = v->tv;
-        vert->argb = v->dcDiffuse;
-        vert->oargb = 0xff000000;
-        vert->flags = PVR_CMD_VERTEX_EOL;
-        
-		// Mit dem nächsten Vertex fortfahren
-        vert++;
-        v++;
-    }
+	for( u32 i = 0; i + 2 < count; i += 3, v += 3 )
+	{
+		WriteVertex( vert++, v, PVR_CMD_VERTEX );
+		WriteVertex( vert++, v + 1, PVR_CMD_VERTEX );
+		WriteVertex( vert++, v + 2, PVR_CMD_VERTEX_EOL );
+	}
 
-	// Zeiger auf die aktuelle VertexBuffer-Position aktualisieren
 	m_pVertexBufferPtr = (uint8_t *)vert;
 }
 
 inline void PVRRenderer::FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v, u32 count)
 {
-    // Für alle Dreiecke ausführen
-    for( u32 i = 0; i < count / 3; i++ )
-    {
-        // Speicheraddresse für den neuen Vertex holen
-        pvr_vertex_t *vert = pvr_dr_target(dr_state);
-        // Vertex mit Daten füllen
-        vert->x = v->pos.x;
-        vert->y = v->pos.y;
-        vert->z = v->rhw;
-        vert->u = v->tu;
-        vert->v = v->tv;
-        vert->argb = v->dcDiffuse;
-        vert->oargb = 0xff000000;
-        vert->flags = PVR_CMD_VERTEX;
-        // Vertex abschließen und nächsten Vertex holen
-        pvr_dr_commit( vert );
-        v++;
-        
-        // Speicheraddresse für den neuen Vertex holen
-        vert = pvr_dr_target(dr_state);
-        // Vertex mit Daten füllen
-        vert->x = v->pos.x;
-        vert->y = v->pos.y;
-        vert->z = v->rhw;
-        vert->u = v->tu;
-        vert->v = v->tv;
-        vert->argb = v->dcDiffuse;
-        vert->oargb = 0xff000000;
-        vert->flags = PVR_CMD_VERTEX;
-        // Vertex abschließen und nächsten Vertex holen
-        pvr_dr_commit( vert );
-        v++;
-        
-        // Speicheraddresse für den neuen Vertex holen
-        vert = pvr_dr_target(dr_state);
-        // Vertex mit Daten füllen
-        vert->x = v->pos.x;
-        vert->y = v->pos.y;
-        vert->z = v->rhw;
-        vert->u = v->tu;
-        vert->v = v->tv;
-        vert->argb = v->dcDiffuse;
-        vert->oargb = 0xff000000;
-        vert->flags = PVR_CMD_VERTEX_EOL;
-        // Vertex abschließen und nächsten Vertex holen
-        pvr_dr_commit( vert );
-        v++;
-    }
+	for( u32 i = 0; i + 2 < count; i += 3, v += 3 )
+		for( int k = 0; k < 3; k++ )
+		{
+			pvr_vertex_t * vert = pvr_dr_target( dr_state );
+			WriteVertex( vert, v + k, k == 2 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX );
+			pvr_dr_commit( vert );
+		}
 }
 
 void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
