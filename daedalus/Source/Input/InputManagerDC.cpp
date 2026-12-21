@@ -111,18 +111,16 @@ bool IInputManager::GetState( OSContPad pPad[4] )
             pPad[iCont].button |= L_TRIG;
 
         // Steuerkreuz an den Emu weiterreichen
-        if( st->buttons & CONT_DPAD_UP )
-            pPad[iCont].button |= U_JPAD;
-        if( st->buttons & CONT_DPAD_DOWN )
-            pPad[iCont].button |= D_JPAD;
-        if( st->buttons & CONT_DPAD_LEFT )
-            pPad[iCont].button |= L_JPAD;
-        if( st->buttons & CONT_DPAD_RIGHT )
-            pPad[iCont].button |= R_JPAD;
+        // Croix = boutons C (camera) ; avec Y maintenu = croix N64
+        const bool jpad = ( st->buttons & CONT_Y ) != 0;
+        if( st->buttons & CONT_DPAD_UP )	pPad[iCont].button |= jpad ? U_JPAD : U_CBUTTONS;
+        if( st->buttons & CONT_DPAD_DOWN )	pPad[iCont].button |= jpad ? D_JPAD : D_CBUTTONS;
+        if( st->buttons & CONT_DPAD_LEFT )	pPad[iCont].button |= jpad ? L_JPAD : L_CBUTTONS;
+        if( st->buttons & CONT_DPAD_RIGHT )	pPad[iCont].button |= jpad ? R_JPAD : R_CBUTTONS;
 
 
 		// Mit nächstem Kontroller fortfahren
-		iCont++;
+		if( ++iCont >= 4 ) break;
 	MAPLE_FOREACH_END()
 
 #ifdef DC_AUTO
