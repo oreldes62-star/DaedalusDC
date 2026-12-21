@@ -1453,7 +1453,9 @@ void R4300_CALL_TYPE R4300_Special_JR_CheckBootAddress( R4300_CALL_SIGNATURE ) 	
 	// has finished with the CRC check, and is *just* about to 
 	// start executing the game code. We apply patches here,
 	// otherwise the CRC would fail (which is bad :-)
-	if (new_pc == SwapEndian(g_ROM.rh.BootAddress))
+	// CIC-6103 / 6106 : le jeu demarre 1 ou 2 Mo plus bas que l'adresse de l'entete
+	u32 boot( SwapEndian(g_ROM.rh.BootAddress) );
+	if (new_pc == boot || new_pc == boot - 0x100000 || new_pc == boot - 0x200000)
 	{
 		Write32Bits(0x80000318, gRamSize);
 		//Write32Bits(0x800003F0, gRamSize);

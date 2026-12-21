@@ -898,23 +898,47 @@ void Dynarec_Stats()
 
 #ifdef DC_PROF
 // Profil : un fil prioritaire note ou en est le fil principal toutes les ms
-static u32 sProf[ 1500 ]; static u32 sProfN = 0;
+static u32 sProf[ 1500 ], sProfR[ 1500 ], sProfS[ 1500 ][ 4 ];
+extern char _etext[]; static u32 sProfN = 0;
 extern u32 CPU_GetVerticalInterruptCount();
 static void * ProfThread( void * t )
 {
 	kthread_t * m = (kthread_t *)t;
 	while( CPU_GetVerticalInterruptCount() < DC_PROF ) thd_sleep( 5 );
-	while( sProfN < 1500 ) { thd_sleep( 1 ); sProf[ sProfN++ ] = m->context.pc; }
+	while( sProfN < 1500 ) { thd_sleep( 1 ); sProfR[ sProfN ] = m->context.pr; u32 * sp = (u32 *)m->context.r[15]; int k = 0;
+		for( int w = 0; w < 64 && k < 4; w++ ) { u32 v = sp[w]; if( v >= 0x8c010000 && v < (u32)_etext ) sProfS[ sProfN ][ k++ ] = v; }
+		while( k < 4 ) sProfS[ sProfN ][ k++ ] = 0;
+		sProf[ sProfN++ ] = m->context.pc; }
 	dbgio_printf( "[PROFBEGIN]\n" );
 	for( u32 i = 0; i < sProfN; i++ )
 	{
 		u32 p = sProf[i] & 0x1fffffff, best = 0, mips = 0;
 		if( p >= ( (u32)SH4::sBuf & 0x1fffffff ) && p < ( (u32)SH4::sBuf & 0x1fffffff ) + SH4::JIT_BYTES )
 			for( u32 k = 0; k < 16384; k++ ) { u32 c = (u32)SH4::sAll[k].code & 0x1ffffffe; if( SH4::sAll[k].pc && c <= p && c > best ) { best = c; mips = SH4::sAll[k].pc; } }
-		dbgio_printf( mips ? "J %lx %lx\n" : "P %lx\n", mips ? mips : p, p - best );
+		if( mips ) dbgio_printf( "J %lx %lx\n", mips, p - best ); else dbgio_printf( "P %lx %lx %lx %lx %lx %lx\n", p, sProfR[i] & 0x1fffffff, sProfS[i][0] & 0x1fffffff, sProfS[i][1] & 0x1fffffff, sProfS[i][2] & 0x1fffffff, sProfS[i][3] & 0x1fffffff );
 	}
 	dbgio_printf( "[PROFEND]\n" );
 	return 0;
 }
 void Dynarec_ProfStart() { kthread_t * t = thd_create( 1, ProfThread, thd_current ); thd_set_prio( t, 1 ); }
+#endif
+
+#ifdef DC_STAT
+// Chien de garde : si les VI s'arretent, dire ou en est le fil principal
+extern u32 CPU_GetVerticalInterruptCount();
+static void * WatchThread( void * t )
+{
+	kthread_t * m = (kthread_t *)t; u32 last = ~0u, same = 0;
+	for( ;; )
+	{
+		thd_sleep( 1000 );
+		u32 v = CPU_GetVerticalInterruptCount();
+		if( v == last && ++same >= 2 )
+			dbgio_printf( "[BLOQUE] vi=%lu sh4pc=%08lx pr=%08lx r4=%08lx mips=%08lx todo=%lx\n", v, m->context.pc, m->context.pr, m->context.r[4], gCPUState.CurrentPC, gCPUState.StuffToDo );
+		else if( v != last ) same = 0;
+		last = v;
+	}
+	return 0;
+}
+void Dynarec_WatchStart() { kthread_t * t = thd_create( 1, WatchThread, thd_current ); thd_set_prio( t, 1 ); }
 #endif

@@ -970,7 +970,7 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					gStatFPS = f32( gRDPFrame - stat_dl ) * k;
 					extern u32 gStatAudUs;
 #if defined(DC_BENCH) || defined(DC_STAT)
-					dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums AUD=%lums PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, gStatAudUs / 1000, (unsigned)gCPUState.CurrentPC );
+					{ extern u32 gRomChunkReads; dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums AUD=%lums ROM=%lu PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, gStatAudUs / 1000, gRomChunkReads, (unsigned)gCPUState.CurrentPC ); gRomChunkReads = 0; }
 #endif
 					gStatAudUs = 0;
 					gStatGfxUs = gStatWaitUs = 0;

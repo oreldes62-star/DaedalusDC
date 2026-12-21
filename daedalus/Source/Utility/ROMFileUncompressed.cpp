@@ -52,6 +52,10 @@ bool ROMFileUncompressed::Open( COutputStream & messages )
 
 	// Open the file and read in the data
 	mFH = fopen( mFilename, "rb" );
+#ifdef DAEDALUS_DC
+	// Sans tampon : les grandes lectures alignees passent en DMA direct
+	if( mFH ) setvbuf( mFH, NULL, _IONBF, 0 );
+#endif
 	if(mFH == NULL)
 	{
 		return false;

@@ -700,9 +700,11 @@ void AudioHLEState::Mixer(u16 dmemout, u16 dmemin, s32 gain, u16 count) {
   s16 *in = (s16 *)(Buffer + dmemin);
   s16 *out = (s16 *)(Buffer + dmemout);
 
+  if (!gain) return;
   for (u32 x = count >> 1; x != 0; x--) {
-    *out = Saturate<s16>(FixedPointMul15(*in++, gain) + s32(*out));
-    out++;
+    s32 t = *out + ((*in++ * gain) >> 15);
+    if (__builtin_expect((s16)t != t, 0)) t = t < 0 ? -32768 : 32767;
+    *out++ = t;
   }
 
 #else

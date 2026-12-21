@@ -18,6 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "stdafx.h"
+#include <malloc.h>
 #include "ROMFileCache.h"
 
 #include "ROMFile.h"
@@ -28,13 +29,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 namespace
 {
-	static const u32	CHUNK_SIZE = 16 * 1024;
-	static const u32	CACHE_SIZE = 128;
-
-	static const u32	STORAGE_BYTES = CACHE_SIZE * CHUNK_SIZE;
+	static const u32	CHUNK_SIZE = 32 * 1024;
+	static const u32	MIN_CHUNKS = 64;					// 2 Mo
+	static const u32	RESERVE = 3 * 1024 * 1024;		// laisse au reste du programme
+	static const u32	READ_AHEAD = 4;
 
 	static const u32	INVALID_ADDRESS = u32( ~0 );
 }
+
+u32 gRomChunkReads = 0;
 
 struct SChunkInfo
 {
@@ -59,16 +62,30 @@ struct SChunkInfo
 //*****************************************************************************
 ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 :	mpROMFile( p_rom_file )
-,	mpStorage( new u8[ STORAGE_BYTES ] )
-,	mpChunkInfo( new SChunkInfo[ CACHE_SIZE ] )
+,	mpStorage( NULL )
+,	mpChunkInfo( NULL )
 ,	mChunkMapEntries( 0 )
 ,	mpChunkMap( NULL )
 ,	mMRUIdx( 0 )
 {
-	DAEDALUS_ASSERT( (1<<(sizeof(CacheIdx)*8)) > CACHE_SIZE, "Need to increase size of CacheIdx typedef to allow sufficient entries to be indexed" );
-
 	u32		rom_size( p_rom_file->GetRomSize() );
 	u32		rom_chunks( daedalus::AlignPow2( rom_size, CHUNK_SIZE ) / CHUNK_SIZE );
+
+	// Le plus de blocs possible, en gardant RESERVE octets libres
+	u32		want( rom_chunks > 4000 ? 4000 : rom_chunks );
+	for( ; want > MIN_CHUNKS; want -= want > MIN_CHUNKS + 16 ? 16 : want - MIN_CHUNKS )
+	{
+		mpStorage = (u8 *)memalign( 32, want * CHUNK_SIZE );
+		if( mpStorage )
+		{
+			void * test = malloc( RESERVE );
+			if( test ) { free( test ); break; }
+			free( mpStorage ); mpStorage = NULL;
+		}
+	}
+	if( !mpStorage ) { want = MIN_CHUNKS; mpStorage = (u8 *)memalign( 32, want * CHUNK_SIZE ); }
+	mCacheSize = want;
+	mpChunkInfo = new SChunkInfo[ mCacheSize ];
 
 	mChunkMapEntries = rom_chunks;
 	mpChunkMap = new CacheIdx[ rom_chunks ];
@@ -79,11 +96,33 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 		mpChunkMap[ i ] = INVALID_IDX;
 	}
 
-	for(u32 i = 0; i < CACHE_SIZE; ++i)
+	for(u32 i = 0; i < mCacheSize; ++i)
 	{
 		mpChunkInfo[ i ].StartOffset = INVALID_ADDRESS;
 		mpChunkInfo[ i ].LastUseIdx = 0;
 	}
+
+	// Toute la ROM tient en memoire : lecture d'un trait maintenant, plus
+	// aucun acces au disque pendant le jeu
+	if( mCacheSize >= rom_chunks )
+	{
+		for( u32 i = 0; i < rom_chunks; i += 8 )
+		{
+			u32 n = rom_chunks - i < 8 ? rom_chunks - i : 8;
+			u32 len = n * CHUNK_SIZE;
+			if( i * CHUNK_SIZE + len > rom_size ) len = rom_size - i * CHUNK_SIZE;
+			mpROMFile->ReadChunk( i * CHUNK_SIZE, mpStorage + i * CHUNK_SIZE, len );
+			for( u32 k = 0; k < n; k++ )
+			{
+				mpChunkInfo[ i + k ].StartOffset = ( i + k ) * CHUNK_SIZE;
+				mpChunkInfo[ i + k ].LastUseIdx = 0;
+				mpChunkMap[ i + k ] = i + k;
+			}
+		}
+	}
+#ifdef DC_STAT
+	printf( "[ROMCACHE] %lu blocs de %lu Ko pour %lu\n", mCacheSize, CHUNK_SIZE / 1024, rom_chunks );
+#endif
 }
 
 //*****************************************************************************
@@ -92,7 +131,8 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 ROMFileCache::~ROMFileCache()
 {
 	delete mpROMFile;
-	delete [] mpStorage;
+	free( mpStorage );
+	delete [] mpChunkInfo;
 	delete [] mpChunkMap;
 }
 
@@ -118,7 +158,7 @@ u32		ROMFileCache::GetChunkStartAddress( u32 address )
 //*****************************************************************************
 void	ROMFileCache::PurgeChunk( CacheIdx cache_idx )
 {
-	DAEDALUS_ASSERT( cache_idx < CACHE_SIZE, "Invalid chunk index" );
+	DAEDALUS_ASSERT( cache_idx < mCacheSize, "Invalid chunk index" );
 
 	SChunkInfo &		chunk_info( mpChunkInfo[ cache_idx ] );
 	u32		current_chunk_address( chunk_info.StartOffset );
@@ -157,44 +197,40 @@ ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
 	CacheIdx	idx( mpChunkMap[ chunk_map_idx ] );
 	if(idx == INVALID_IDX)
 	{
-		CacheIdx	selected_idx( 0 );
-		u32			oldest_timestamp( mpChunkInfo[ 0 ].LastUseIdx );
-
-		for(CacheIdx i = 1; i < CACHE_SIZE; ++i)
+		// Lecture anticipee : les blocs suivants absents viennent avec celui-ci,
+		// en une seule requete au lecteur (les jeux lisent souvent en sequence)
+		u32 count = 1;
+		while( count < READ_AHEAD && chunk_map_idx + count < mChunkMapEntries
+			&& mpChunkMap[ chunk_map_idx + count ] == INVALID_IDX ) count++;
+		CacheIdx slots[ READ_AHEAD ];
+		for( u32 c = 0; c < count; c++ )
 		{
-			u32		timestamp( mpChunkInfo[ i ].LastUseIdx );
-			if(timestamp < oldest_timestamp)
+			CacheIdx selected_idx( 0 );
+			u32 oldest_timestamp( ~0u );
+			for( CacheIdx i = 0; i < mCacheSize; ++i )
 			{
-				oldest_timestamp = timestamp;
-				selected_idx = i;
+				u32 timestamp( mpChunkInfo[ i ].LastUseIdx );
+				if( timestamp < oldest_timestamp ) { oldest_timestamp = timestamp; selected_idx = i; }
 			}
+			PurgeChunk( selected_idx );
+			SChunkInfo & chunk_info( mpChunkInfo[ selected_idx ] );
+			chunk_info.StartOffset = ( chunk_map_idx + c ) * CHUNK_SIZE;
+			chunk_info.LastUseIdx = c == 0 ? ++mMRUIdx : mMRUIdx - 1;	// les blocs anticipes partent en premier s'ils ne servent pas
+			mpChunkMap[ chunk_map_idx + c ] = selected_idx;
+			slots[ c ] = selected_idx;
 		}
-
-		//
-		//	Purge the current chunk
-		//
-		PurgeChunk( selected_idx );
-
-		//
-		//	And load up the new one
-		//
-		SChunkInfo &		chunk_info( mpChunkInfo[ selected_idx ] );
-		chunk_info.StartOffset = GetChunkStartAddress( address );
-		chunk_info.LastUseIdx = ++mMRUIdx;
-
-		u32		chunk_map_idx( AddressToChunkMapIndex( address ) );
-
-		DAEDALUS_ASSERT( chunk_map_idx < mChunkMapEntries, "Chunk address is out of range?" );
-		mpChunkMap[ chunk_map_idx ] = selected_idx;
-
-		u32		storage_offset( selected_idx * CHUNK_SIZE );
-		u8 *	p_dst( mpStorage + storage_offset );
-
-		//DBGConsole_Msg( 0, "[CRomCache - loading %02x, %08x-%08x", selected_idx, chunk_info.StartOffset, chunk_info.StartOffset + CHUNK_SIZE );
-
-		mpROMFile->ReadChunk( chunk_info.StartOffset, p_dst, CHUNK_SIZE );
-
-		idx = selected_idx;
+		// Lecture groupee dans un tampon puis repartition (les emplacements ne se suivent pas)
+		static u8 * sTemp = NULL;
+		if( !sTemp ) sTemp = (u8 *)memalign( 32, READ_AHEAD * CHUNK_SIZE );
+		if( sTemp && count > 1 )
+		{
+			mpROMFile->ReadChunk( chunk_map_idx * CHUNK_SIZE, sTemp, count * CHUNK_SIZE );
+			for( u32 c = 0; c < count; c++ ) memcpy( mpStorage + slots[ c ] * CHUNK_SIZE, sTemp + c * CHUNK_SIZE, CHUNK_SIZE );
+		}
+		else
+			mpROMFile->ReadChunk( chunk_map_idx * CHUNK_SIZE, mpStorage + slots[ 0 ] * CHUNK_SIZE, CHUNK_SIZE );
+		gRomChunkReads += count;
+		idx = slots[ 0 ];
 	}
 
 	return idx;
@@ -211,7 +247,7 @@ bool	ROMFileCache::GetChunk( u32 rom_offset, u8 ** p_p_chunk_base, u32 * p_chunk
 	{
 		CacheIdx	idx( GetCacheIndex( rom_offset ) );
 
-		DAEDALUS_ASSERT( idx < CACHE_SIZE, "Invalid chunk index!" );
+		DAEDALUS_ASSERT( idx < mCacheSize, "Invalid chunk index!" );
 
 		const SChunkInfo &	chunk_info( mpChunkInfo[ idx ] );
 

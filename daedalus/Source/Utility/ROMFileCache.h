@@ -29,7 +29,7 @@ struct SChunkInfo;
 
 class ROMFileCache
 {
-		typedef u8			CacheIdx;
+		typedef u16			CacheIdx;
 
 	public:
 		ROMFileCache( ROMFile * p_rom_file );
@@ -55,6 +55,7 @@ class ROMFileCache
 		CacheIdx *			mpChunkMap;			// Map allowing quick lookups from address -> chunkidx
 
 		u32					mMRUIdx;			// Most recently used index
+		u32					mCacheSize;			// nombre de blocs en memoire (selon la RAM libre)
 
 		static const CacheIdx	INVALID_IDX = CacheIdx(-1);
 };

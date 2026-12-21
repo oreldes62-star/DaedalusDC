@@ -1,4 +1,4 @@
-# DaedalusDC, version de travail 4
+# DaedalusDC, version de travail 5
 
 Emulateur Nintendo 64 pour Dreamcast. Base : DaedalusDC R8 de Simpson474 (2008),
 d'apres Daedalus PSP de StrmnNrmn. Son HLE d'Azimer / StrmnNrmn (DaedalusX64).
@@ -27,7 +27,8 @@ Mettre ses ROMs (.z64 .v64 .n64) dans `disque/roms`, puis :
 (il faut genisoimage et cdi4dc ; `--boxart` telecharge les jaquettes)
 
 ## Limites connues
-- Teste seulement dans Flycast, avec Super Mario 64 (Europe). Pas encore sur une vraie console.
+- Teste seulement dans Flycast (Super Mario 64, Zelda Ocarina of Time et Super Smash Bros.,
+  versions europeennes). Pas encore sur une vraie console.
 - La tete de Mario de l'ecran titre tourne a environ 70 % de la vitesse : le son y hache.
   En jeu (chateau, eau) : environ 100 %.
 - La carte SD et le Controller Pak n'ont pas pu etre testes.
@@ -42,3 +43,16 @@ KallistiOS (gcc 14) avec libparallax, libkmg, libvorbis, libogg et zlib (kos-por
 - FlashRAM (Paper Mario, Majora's Mask, Pokemon Stadium... selon daedalus.ini)
 - Limiteur de vitesse corrige : quand la console est en retard, elle ne
   s'arrete plus sur les images legeres (ecran titre : 65 % -> environ 70 %)
+
+## Nouveautes de la version 5
+- Jeux a puce CIC-6103 / 6106 (Super Smash Bros., Banjo-Kazooie, Paper Mario...) :
+  le recompilateur restait eteint, tout passait par l'interpreteur (3 a 5 fois plus lent)
+- Lecture de la ROM sur le disque : sans tampon stdio (DMA direct), lecture anticipee
+  de 4 blocs, et cache qui prend toute la memoire libre (environ 4,5 Mo au lieu de 2).
+  Zelda arrive au titre en quelques secondes au lieu d'environ 50.
+- Son : melangeur ENVMIXER3 rapide quand le volume ne change pas (resultat identique)
+
+## Limites des gros jeux (32 Mo)
+La ROM ne tient pas en memoire : quand le jeu charge beaucoup de donnees (changement
+de decor), la lecture du disque le ralentit quelques instants. Sur une vraie console,
+un CD-R est plus lent que dans Flycast ; le GDEMU ou une carte SD devraient faire mieux.

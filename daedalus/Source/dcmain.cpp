@@ -40,7 +40,10 @@ bool Emu_Init()
 }
 
 bool Emu_Load( const char * path ) { return ROM_LoadFile( path ); }
-#ifdef DC_PROF
+#if defined(DC_STAT) && !defined(DC_PROF)
+extern void Dynarec_WatchStart();
+void Emu_Run()                     { static bool w = false; if( !w ) { w = true; Dynarec_WatchStart(); } CPU_Run(); }
+#elif defined(DC_PROF)
 extern void Dynarec_ProfStart();
 void Emu_Run()                     { Dynarec_ProfStart(); CPU_Run(); }
 #else

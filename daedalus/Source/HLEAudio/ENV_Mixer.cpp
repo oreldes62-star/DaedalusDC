@@ -219,6 +219,33 @@ void ENVMIXER3(AudioHLECommand command) {
   //	aux2=aux3=zero;
   // }
 
+  // Volumes deja arrives a leur cible : gains constants, melange direct
+  // (meme arrondi que la boucle d'origine)
+  bool lstill = LAdder == 0 || (LVol == LTrg && (LSig >= 0 ? LAdder >= 0 : LAdder <= 0));
+  bool rstill = RAdder == 0 || (RVol == RTrg && (RSig >= 0 ? RAdder >= 0 : RAdder <= 0));
+  if (lstill && rstill) {
+    // une rampe nulle peut encore ramener le volume a la cible au premier pas
+    if (LSig >= 0 ? LVol > LTrg : LVol < LTrg) LVol = LTrg;
+    if (RSig >= 0 ? RVol > RTrg : RVol < RTrg) RVol = RTrg;
+    LAcc = (LAcc + 184 * LAdder) & 0xFFFF;
+    RAcc = (RAcc + 184 * RAdder) & 0xFFFF;
+    s32 gm[4] = { ((Dry * LVol) + 0x4000) >> 15, ((Dry * RVol) + 0x4000) >> 15,
+                  ((Wet * LVol) + 0x4000) >> 15, ((Wet * RVol) + 0x4000) >> 15 };
+    s16 *dst[4] = { out, aux1, aux2, aux3 };
+    for (int k = 0; k < 4; k++) {
+      s32 g = gm[k];
+      if (!g) continue;
+      s16 *o = dst[k];
+      const s16 *in = inp;
+      for (s32 n = 0x170 / 2; n; n--) {
+        s32 t = *o + ((*in++ * g + 0x4000) >> 15);
+        if (__builtin_expect((s16)t != t, 0)) t = t < 0 ? -32768 : 32767;
+        *o++ = t;
+      }
+    }
+    goto done;
+  }
+
   for (s32 y = 0; y < (0x170 / 2); y++) {
 
     // Left
@@ -291,7 +318,7 @@ void ENVMIXER3(AudioHLECommand command) {
     aux3[y ^ 1] = a3;
   }
   //}
-
+done:
   *(s16 *)(buff + 0) = Wet;     // 0-1
   *(s16 *)(buff + 2) = Dry;     // 2-3
   *(s16 *)(buff + 4) = LTrg;    // 4-5
