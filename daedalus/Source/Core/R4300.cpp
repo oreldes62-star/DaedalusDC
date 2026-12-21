@@ -1293,8 +1293,17 @@ void R4300_CALL_TYPE R4300_CACHE( R4300_CALL_SIGNATURE )
 {
 	R4300_CALL_MAKE_OP( op_code );
 
-//	return;
-
+#ifdef DAEDALUS_DC
+	{
+		extern void Dynarec_InvalidateRange( u32, u32 ); extern void Dynarec_InvalidateAll();
+		u32 a = (u32)( gGPR[op_code.base]._s32[0] + (s32)(s16)op_code.immediate );
+		if( ( op_code.rt & 3 ) == 0 )
+		{
+			if( ( op_code.rt >> 2 ) == 0 ) { if( ( a & 0x3FFF ) == 0 ) Dynarec_InvalidateAll(); }
+			else Dynarec_InvalidateRange( a, 32 );
+		}
+	}
+#endif
 #ifdef DAEDALUS_ENABLE_DYNAREC
 	u32 cache_op  = op_code.rt;
 

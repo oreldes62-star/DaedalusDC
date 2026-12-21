@@ -55,9 +55,50 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 	}
 	FC_LOADSTATE();
 
+#ifndef DC_NO_JIT
+	bool jit = ( SH4::sBuf || SH4::Init() ) && R4300SpecialInstruction[ 8 ] == R4300_Special_JR;
+	bool try_jit = jit;
+	u32 * link; u32 flushes, code;
+#endif
+
 	for( ;; )
 	{
-		const u32 op = *ip;
+#ifndef DC_NO_JIT
+		if( try_jit && !in_delay && ( pc - 0x80000000u ) < gRamSize )
+		{
+			link = NULL;
+			for( ;; )
+			{
+				flushes = SH4::sFlushes;
+				code = SH4::Find( pc, ip );
+				if( code == 1 ) break;
+				// Liaison directe du bloc precedent (sauf si le cache vient d'etre vide)
+				if( link && flushes == SH4::sFlushes ) *link = code;
+				SH4::sEnter( code, count );
+				if( SH4::sRet.kind == SH4::K_LINK ) SH4::sLinks++; else if( SH4::sRet.kind == SH4::K_MISS ) SH4::sMiss++;
+				count = SH4::sRet.count; pc = SH4::sRet.pc;
+				link = SH4::sRet.kind == SH4::K_LINK ? SH4::sRet.link : NULL;
+				if( ( pc - 0x80000000u ) >= gRamSize )
+				{
+					FC_SYNC(); CPU_SetPC( pc );
+					if( gCPUState.StuffToDo ) return;
+					FC_LOADSTATE();
+					if( count <= 0 ) goto event;
+					break;
+				}
+				ip = (const u32 *)FC_RPTR( pc );
+				if( count <= 0 ) goto event;
+				if( SH4::sRet.kind == SH4::K_INTERP ) break;
+			}
+			try_jit = false;
+			SH4::sInterp++;
+#if defined(DC_BENCH) || defined(DC_STAT)
+			{ u32 w = *ip >> 26; w = w ? w : 128 + ( *ip & 63 ); SH4::sWhy[w]++; SH4::sWhyPc[w] = pc; }
+#endif
+		}
+		else if( jit && !in_delay ) try_jit = true;
+#endif
+		u32 op; op = *ip;
 
 		switch( op >> 26 )
 		{
@@ -246,5 +287,8 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 		if( gCPUState.StuffToDo )
 			return;
 		FC_LOADSTATE();
+#ifndef DC_NO_JIT
+		if( !jit ) jit = SH4::sBuf && R4300SpecialInstruction[ 8 ] == R4300_Special_JR;
+#endif
 	}
 }

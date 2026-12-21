@@ -23,6 +23,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "CPU.h"
 #ifdef DAEDALUS_DC
+void Dynarec_InvalidateRange( u32 address, u32 length );
+void Dynarec_InvalidateAll();
+#endif
+#ifdef DAEDALUS_DC
 #include <kos/dbgio.h>
 #endif
 #include "Registers.h"					// For REG_?? defines
@@ -242,6 +246,9 @@ void CPU_Reset( u32 new_pc )
 	gCurrentRate = 0.0f;
 	gCurrentVITimeSample = 0;
 
+#ifdef DAEDALUS_DC
+	Dynarec_InvalidateAll();
+#endif
 	CPU_SetPC( new_pc );
 	g_qwMultHI._u64 = 0;
 	g_qwMultLO._u64 = 0;
@@ -918,6 +925,9 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					gStatFPS = f32( gRDPFrame - stat_dl ) * k;
 					dbgio_printf( "[STAT] VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums PC=%08x\n", gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, (unsigned)gCPUState.CurrentPC );
 					gStatGfxUs = gStatWaitUs = 0;
+#if defined(DC_BENCH) || defined(DC_STAT)
+					{ extern void Dynarec_Stats(); Dynarec_Stats(); }
+#endif
 #ifdef DC_BENCH
 					dbgio_printf( "[CHK] n=%lu acc=%08lx\n", (unsigned long)g_pu32RamBase[0x300004/4], (unsigned long)g_pu32RamBase[0x300008/4] );
 #endif
@@ -1514,6 +1524,8 @@ void CPU_Step()
 // Process these tasks and loop
 //*****************************************************************************
 #ifdef DAEDALUS_DC
+#include <malloc.h>
+#include "DynarecSH4.inl"
 #include "CPU_FastDC.inl"
 #endif
 

@@ -1,0 +1,870 @@
+//*****************************************************************************
+// Dynarec MIPS R4300 -> SH4 pour Dreamcast (inclus par CPU.cpp)
+//
+// Par bloc de base, dans la RAM N64 vue par KSEG0. Registres SH4 :
+//   r8-r11  : gGPR (4 bancs de 8 registres MIPS)     r12 : RAM hote - 0x80000000
+//   r13     : cycles avant le prochain evenement      r14 : cop1[16]
+//   r4-r7   : cache de registres MIPS (mot bas)       fr4-fr11 : cache FPU
+//   r0-r3   : temporaires
+// Le mot bas est ecrit tout de suite en memoire ; l'extension 64 bits est differee
+// jusqu'a la sortie. Tout cas delicat (registres materiels, TLB, COP0...) sort vers
+// l'interpreteur AVANT d'avoir modifie l'etat : il rejoue alors l'instruction.
+//*****************************************************************************
+#include <arch/cache.h>
+
+namespace SH4
+{
+enum { JIT_BYTES = 1536 * 1024, JIT_HASH = 16384, JIT_MAXOPS = 40 };
+enum EKind { K_INTERP = 0, K_EVENT = 1, K_LINK = 2, K_MISS = 3 };
+enum EHi { HI_MEM = 0, HI_SIGN = 1, HI_ZERO = 2, HI_OK = 3 };	// OK : deja ecrit et extension de signe connue
+
+struct SEntry { u32 pc; u32 code; };		// code == 1 : a interpreter
+struct SRet { u32 pc; s32 count; u32 kind; u32 * link; };
+
+static u8 *		sBuf = NULL;
+static u16 *	sP = NULL;
+static u16 *	sStart = NULL;
+static SEntry	sTable[ JIT_HASH ] __attribute__((aligned(32)));
+static SRet		sRet __attribute__((aligned(32)));
+static u8		sPage[ 1024 ];
+static bool		sAny = false;
+static u32 *	sLastLink = NULL;
+static u32		sExit[4], sIndirect;
+static s32		(*sEnter)( u32 code, s32 count ) = NULL;
+u32				sBlocks = 0, sFlushes = 0, sInterp = 0, sLinks = 0, sMiss = 0, sWhy[ 256 ], sWhyPc[ 256 ];
+
+//--- assembleur ----------------------------------------------------------------
+static inline void E( u32 w ) { *sP++ = (u16)w; }
+#define NM( n, m ) ( ( (n) << 8 ) | ( (m) << 4 ) )
+static inline void MOV( int m, int n )	{ if( m != n ) E( 0x6003 | NM( n, m ) ); }
+static inline void MOVI( int i, int n )	{ E( 0xE000 | ( n << 8 ) | ( i & 255 ) ); }
+static inline void ADDI( int i, int n )	{ if( i ) E( 0x7000 | ( n << 8 ) | ( i & 255 ) ); }
+static inline void ADD( int m, int n )	{ E( 0x300C | NM( n, m ) ); }
+static inline void LDL( int d, int m, int n )	{ E( 0x5000 | NM( n, m ) | ( d >> 2 ) ); }
+static inline void STL( int m, int d, int n )	{ E( 0x1000 | NM( n, m ) | ( d >> 2 ) ); }
+static inline void NOP()				{ E( 0x0009 ); }
+static inline void JMP( int n )			{ E( 0x402B | ( n << 8 ) ); }
+
+struct SLit { u16 * at; u32 v; };
+static SLit	sLit[ 256 ];
+static int	sNLit;
+
+static void Pool()
+{
+	if( (u32)sP & 2 ) NOP();
+	u32 * p = (u32 *)sP;
+	int nv = 0;
+	for( int i = 0; i < sNLit; i++ )
+	{
+		int j = 0;
+		while( j < nv && p[j] != sLit[i].v ) j++;
+		if( j == nv ) p[ nv++ ] = sLit[i].v;
+		u32 base = ( (u32)sLit[i].at & ~3u ) + 4;
+		*sLit[i].at |= ( ( (u32)&p[j] - base ) >> 2 ) & 255;
+	}
+	sNLit = 0;
+	sP = (u16 *)( p + nv );
+}
+static void Lit( u32 v, int n )
+{
+	sLit[ sNLit ].at = sP; sLit[ sNLit++ ].v = v;
+	E( 0xD000 | ( n << 8 ) );
+}
+static void LI( u32 v, int n )
+{
+	if( (s32)v >= -128 && (s32)v <= 127 ) MOVI( v, n );
+	else if( v < 256 ) { MOVI( v, n ); E( 0x600C | NM( n, n ) ); }
+	else Lit( v, n );
+}
+// A appeler entre deux instructions MIPS : vide les litteraux avant la limite de portee
+static void PoolCheck( bool falls )
+{
+	if( sNLit && ( (u8 *)sP - (u8 *)sLit[0].at > 560 || sNLit > 200 ) )
+	{
+		if( falls )
+		{
+			u16 * b = sP; E( 0xA000 ); NOP();
+			Pool();
+			*b |= ( ( sP - b ) - 2 ) & 0xFFF;
+		}
+		else Pool();
+	}
+}
+static inline void Patch8( u16 * b )	{ *b |= ( ( sP - b ) - 2 ) & 0xFF; }
+static inline void Patch12( u16 * b )	{ *b |= ( ( sP - b ) - 2 ) & 0xFFF; }
+
+//--- etat de compilation ---------------------------------------------------------
+static int	sSlot[4], sAge[4], sTick;		// r4-r7
+static int	sFSlot[8], sFAge[8];			// fr4-fr11
+static u8	sHi[32], sVer[32], sKnown[32];
+static u32	sConst[32];
+static bool	sFpuOk;
+static u32	sPin;
+static u32	sFpuBits;
+
+struct SStub { u16 * at; u32 pc; int n; u8 hi[32]; };
+static SStub	sStub[ 64 ];
+static int		sNStub;
+
+static inline int Bank( int m )	{ return 8 + ( m >> 3 ); }
+static inline int Off( int m )	{ return ( m & 7 ) * 8; }
+
+static int AllocSlot()
+{
+	int best = -1;
+	for( int i = 0; i < 4; i++ )
+	{
+		if( sPin & ( 1 << i ) ) continue;
+		if( sSlot[i] < 0 ) { best = i; break; }
+		if( best < 0 || sAge[i] < sAge[best] ) best = i;
+	}
+	sSlot[best] = -1; sAge[best] = ++sTick; sPin |= 1 << best;
+	return best;
+}
+static int Get( int m )		// registre SH4 contenant le mot bas de m
+{
+	for( int i = 0; i < 4; i++ )
+		if( sSlot[i] == m ) { sAge[i] = ++sTick; sPin |= 1 << i; return 4 + i; }
+	int s = AllocSlot();
+	sSlot[s] = m;
+	if( m == 0 ) MOVI( 0, 4 + s );
+	else if( sKnown[m] && (s32)sConst[m] >= -128 && (s32)sConst[m] <= 127 ) MOVI( sConst[m], 4 + s );
+	else LDL( Off( m ), Bank( m ), 4 + s );
+	return 4 + s;
+}
+static int New()	{ return 4 + AllocSlot(); }
+static void Set( int m, int reg, int hi )
+{
+	for( int i = 0; i < 4; i++ ) if( sSlot[i] == m && i != reg - 4 ) sSlot[i] = -1;
+	if( m == 0 ) { sSlot[ reg - 4 ] = -1; return; }
+	sSlot[ reg - 4 ] = m; sHi[m] = hi; sVer[m] = 0; sKnown[m] = 0;
+	STL( reg, Off( m ), Bank( m ) );
+}
+static void FlushHiReg( int m, u8 * hi, bool cached )
+{
+	if( hi[m] == HI_SIGN )
+	{
+		int s = -1;
+		if( cached ) for( int i = 0; i < 4; i++ ) if( sSlot[i] == m ) s = 4 + i;
+		if( s >= 0 ) MOV( s, 1 ); else LDL( Off( m ), Bank( m ), 1 );
+		E( 0x4100 ); E( 0x311A );					// shll r1 ; subc r1,r1
+		STL( 1, Off( m ) + 4, Bank( m ) );
+	}
+	else if( hi[m] == HI_ZERO ) { MOVI( 0, 1 ); STL( 1, Off( m ) + 4, Bank( m ) ); }
+	else return;
+	hi[m] = HI_OK;
+}
+static void FlushHi()	{ for( int m = 1; m < 32; m++ ) FlushHiReg( m, sHi, true ); }
+static inline bool HiKnown( int m )	{ return m == 0 || sHi[m] != HI_MEM; }
+static void LoadHi( int m, int n )		// mot haut -> r_n (r1 a r3)
+{
+	if( m == 0 ) { MOVI( 0, n ); return; }
+	FlushHiReg( m, sHi, true );
+	LDL( Off( m ) + 4, Bank( m ), n );
+}
+static void Forget()
+{
+	for( int i = 0; i < 4; i++ ) sSlot[i] = -1;
+	for( int i = 0; i < 8; i++ ) sFSlot[i] = -1;
+}
+
+//--- FPU ---
+static u32 sFPin;
+static int FAlloc()
+{
+	int best = -1;
+	for( int i = 0; i < 8; i++ )
+	{
+		if( sFPin & ( 1 << i ) ) continue;
+		if( sFSlot[i] < 0 ) { best = i; break; }
+		if( best < 0 || sFAge[i] < sFAge[best] ) best = i;
+	}
+	sFSlot[best] = -1; sFAge[best] = ++sTick; sFPin |= 1 << best;
+	return best;
+}
+static int FGet( int f )
+{
+	for( int i = 0; i < 8; i++ )
+		if( sFSlot[i] == f ) { sFAge[i] = ++sTick; sFPin |= 1 << i; return 4 + i; }
+	int s = FAlloc();
+	sFSlot[s] = f;
+	MOVI( f * 8 - 128, 0 );
+	E( 0xF006 | NM( 4 + s, 14 ) );
+	return 4 + s;
+}
+static void FDrop( int f )	{ for( int i = 0; i < 8; i++ ) if( sFSlot[i] == f ) sFSlot[i] = -1; }
+static void FSet( int f, int fr )
+{
+	FDrop( f );
+	sFSlot[ fr - 4 ] = f;
+	MOVI( f * 8 - 128, 0 );
+	E( 0xF007 | NM( 14, fr ) );
+}
+
+//--- sorties -----------------------------------------------------------------------
+// Saut vers la sortie "interpreteur" : T=1 signifie que tout va bien
+static void SlowUnlessT( u32 pc, int n )
+{
+	E( 0x8901 );								// bt +1 instruction apres le nop
+	SStub & s = sStub[ sNStub++ ];
+	s.at = sP; s.pc = pc; s.n = n; memcpy( s.hi, sHi, 32 );
+	E( 0xA000 ); NOP();
+}
+static void EmitStubs()
+{
+	for( int i = 0; i < sNStub; i++ )
+	{
+		PoolCheck( false );
+		SStub & s = sStub[i];
+		Patch12( s.at );
+		for( int m = 1; m < 32; m++ ) FlushHiReg( m, s.hi, false );
+		Lit( s.pc, 4 );
+		Lit( sExit[ s.n < 0 ? K_EVENT : K_INTERP ], 1 );
+		JMP( 1 );
+		if( s.n > 0 ) ADDI( -s.n, 13 ); else NOP();
+	}
+	sNStub = 0;
+}
+static void ExitLink( u32 pc, int n )
+{
+	if( (u32)sP & 2 ) NOP();
+	// mova @(8,pc) -> donnees 12 octets plus loin
+	E( 0xC702 );								// mova : r0 = &lien
+	E( 0x6102 );								// mov.l @r0,r1
+	E( 0x5401 );								// mov.l @(4,r0),r4
+	JMP( 1 );
+	ADDI( -n, 13 );
+	NOP();
+	u32 * d = (u32 *)sP;
+	d[0] = sExit[ K_LINK ]; d[1] = pc;
+	sP += 4;
+}
+
+//--- instructions simples -----------------------------------------------------------
+#define iRS ( ( op >> 21 ) & 31 )
+#define iRT ( ( op >> 16 ) & 31 )
+#define iRD ( ( op >> 11 ) & 31 )
+#define iSA ( ( op >> 6 ) & 31 )
+#define iIMM ( (s32)(s16)op )
+
+static bool IsBranch( u32 op )
+{
+	u32 o = op >> 26;
+	if( o == 0 ) return ( op & 63 ) == 8 || ( op & 63 ) == 9;
+	return o == 1 || ( o >= 2 && o <= 7 ) || ( o >= 20 && o <= 23 ) || ( o == 17 && iRS == 8 );
+}
+// 0 : non gere, 1 : natif, 2 : appel du gestionnaire d'origine (sans exception possible)
+static int Class( u32 op )
+{
+	switch( op >> 26 )
+	{
+	case 0:
+		switch( op & 63 )
+		{
+		case 0: case 2: case 3: case 4: case 6: case 7: case 16: case 18: case 24: case 25:
+		case 32: case 33: case 34: case 35: case 36: case 37: case 38: case 39: case 42: case 43: return 1;
+		case 17: case 19: case 20: case 22: case 23: case 26: case 27: case 28: case 29: case 30: case 31:
+		case 44: case 45: case 46: case 47: case 56: case 58: case 59: case 60: case 62: case 63: return 2;
+		}
+		return 0;
+	case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15:
+	case 32: case 33: case 35: case 36: case 37: case 40: case 41: case 43: case 55: case 63:
+	case 49: case 57: return 1;
+	case 24: case 25: return 2;
+	case 53: case 61: return ( sFpuBits & 4 ) ? 0 : 1;
+	case 17:
+		switch( iRS )
+		{
+		case 0: case 4: return 1;
+		case 1: case 2: case 5: case 6: return 2;
+		case 16:
+			switch( op & 63 ) { case 0: case 1: case 2: case 4: case 5: case 6: case 7: case 13: case 50: case 60: case 62: return 1; }
+			return 2;
+		case 17: case 21: return 2;
+		case 20: return ( op & 63 ) == 32 ? 1 : 2;
+		}
+		return 0;
+	}
+	return 0;
+}
+static int Dest( u32 op )	// registre entier ecrit (0 : aucun)
+{
+	u32 o = op >> 26;
+	if( o == 0 ) return ( ( op & 63 ) >= 24 && ( op & 63 ) <= 31 ) || ( op & 63 ) == 17 || ( op & 63 ) == 19 ? 0 : iRD;
+	if( ( o >= 8 && o <= 15 ) || o == 24 || o == 25 || ( o >= 32 && o <= 37 ) || o == 55 ) return iRT;
+	if( o == 17 && iRS <= 2 ) return iRT;
+	return 0;
+}
+static bool Reads( u32 op, int m )
+{
+	if( m == 0 ) return false;
+	return (int)iRS == m || (int)iRT == m;		// prudent : peut dire vrai a tort
+}
+
+// Verifie que COP1 est actif (et en meme mode FR qu'a la compilation)
+static void FpuCheck( u32 pc, int n )
+{
+	if( sFpuOk ) return;
+	Lit( (u32)&g_qwCPR[0][C0_SR]._u32[0], 1 );
+	E( 0x6012 );								// mov.l @r1,r0
+	E( 0x4029 ); E( 0x4019 );					// shlr16 ; shlr8
+	E( 0xC924 );								// and #0x24,r0
+	E( 0x8800 | ( 0x20 | sFpuBits ) );			// cmp/eq
+	SlowUnlessT( pc, n );
+	sFpuOk = true;
+}
+
+// Adresse N64 -> r0, verifiee dans la RAM KSEG0
+static void Addr( u32 op, u32 pc, int n )
+{
+	int b = iRS;
+	if( sKnown[b] && b )
+		LI( sConst[b] + iIMM, 0 );
+	else
+	{
+		MOV( Get( b ), 0 );
+		if( iIMM >= -128 && iIMM <= 127 ) ADDI( iIMM, 0 );
+		else { LI( iIMM, 1 ); ADD( 1, 0 ); }
+	}
+	bool ok = sKnown[b] ? ( sConst[b] + iIMM - 0x80000000u ) < gRamSize : sVer[b] != 0;
+	if( !ok )
+	{
+		Lit( 0x80000000, 1 ); ADD( 0, 1 );
+		Lit( ~( gRamSize - 1 ), 2 );
+		E( 0x2008 | NM( 1, 2 ) );				// tst r2,r1
+		SlowUnlessT( pc, n );
+		if( !sKnown[b] ) sVer[b] = 1;
+	}
+}
+
+static void CallHandler( u32 op )
+{
+	FlushHi();
+	LI( op, 4 );
+	CPU_Instruction f = R4300Instruction[ op >> 26 ];
+	if( ( op >> 26 ) == 0 ) f = R4300SpecialInstruction[ op & 63 ];
+	else if( ( op >> 26 ) == 17 ) f = R4300_CoPro1;
+	Lit( (u32)f, 1 );
+	E( 0x410B ); NOP();
+	Forget();
+	int d = Dest( op );
+	if( d ) { sHi[d] = HI_MEM; sVer[d] = 0; sKnown[d] = 0; }
+}
+
+static void Logic( u32 op, u32 enc, bool nor )
+{
+	int rs = iRS, rt = iRT, rd = iRD;
+	int hk = HI_MEM;
+	if( HiKnown( rs ) && HiKnown( rt ) ) hk = HI_SIGN;
+	else if( rd )
+	{
+		LoadHi( rs, 2 ); LoadHi( rt, 3 );
+		E( enc | NM( 3, 2 ) );
+		if( nor ) E( 0x6007 | NM( 3, 3 ) );
+	}
+	int a = Get( rs ), b = Get( rt ), d = New();
+	if( rt == 0 && enc != 0x2009 ) MOV( a, d );
+	else if( rs == 0 && enc != 0x2009 ) MOV( b, d );
+	else { MOV( a, d ); E( enc | NM( d, b ) ); }
+	if( nor ) E( 0x6007 | NM( d, d ) );
+	Set( rd, d, hk );
+	if( rd && hk == HI_MEM ) STL( 3, Off( rd ) + 4, Bank( rd ) );
+}
+
+static void Shift( int rt, int rd, int amount, bool arith )	// > 0 gauche, < 0 droite
+{
+	int a = Get( rt ), d = New();
+	MOV( a, d );
+	switch( amount )
+	{
+	case 0: break;
+	case 1: E( 0x4000 | ( d << 8 ) ); break;
+	case 2: E( 0x4008 | ( d << 8 ) ); break;
+	case 8: E( 0x4018 | ( d << 8 ) ); break;
+	case 16: E( 0x4028 | ( d << 8 ) ); break;
+	default:
+		if( !arith && amount == -16 ) E( 0x4029 | ( d << 8 ) );
+		else if( !arith && amount == -2 ) E( 0x4009 | ( d << 8 ) );
+		else { MOVI( amount, 1 ); E( ( arith ? 0x400C : 0x400D ) | NM( d, 1 ) ); }
+	}
+	Set( rd, d, HI_SIGN );
+}
+
+static void SetC()		// bit C de FCR31 := r2 (0/1)
+{
+	Lit( (u32)&g_qwCCR[1][31]._u32[0], 1 );
+	E( 0x6012 );								// mov.l @r1,r0
+	Lit( ~(u32)FPCSR_C, 3 );
+	E( 0x2039 | ( 0 << 8 ) );					// and r3,r0
+	MOVI( 23, 3 ); E( 0x400D | NM( 2, 3 ) );	// shld r3,r2
+	E( 0x202B );								// or r2,r0
+	E( 0x2102 );								// mov.l r0,@r1
+}
+
+static void Op( u32 op, u32 pc, int n )
+{
+	sPin = 0; sFPin = 0;
+	const int rs = iRS, rt = iRT, rd = iRD;
+	if( ( op >> 26 ) == 17 || ( op >> 26 ) == 49 || ( op >> 26 ) == 57 || ( op >> 26 ) == 53 || ( op >> 26 ) == 61 )
+		FpuCheck( pc, n );
+	if( Class( op ) == 2 ) { CallHandler( op ); return; }
+
+	switch( op >> 26 )
+	{
+	case 0:
+		switch( op & 63 )
+		{
+		case 0:		if( rd ) Shift( rt, rd, iSA, false ); return;
+		case 2:		if( rd ) Shift( rt, rd, -(int)iSA, false ); return;
+		case 3:		if( rd ) Shift( rt, rd, -(int)iSA, true ); return;
+		case 4: case 6: case 7:
+			{
+				int s = Get( rs ), a = Get( rt ), d = New();
+				MOV( s, 0 ); E( 0xC91F );		// and #31,r0
+				if( ( op & 63 ) != 4 ) E( 0x600B );	// neg r0,r0
+				MOV( a, d ); E( ( ( op & 63 ) == 7 ? 0x400C : 0x400D ) | NM( d, 0 ) );
+				Set( rd, d, HI_SIGN );
+			}
+			return;
+		case 16: case 18:
+			if( rd )
+			{
+				Lit( (u32)( ( op & 63 ) == 16 ? &gCPUState.MultHi : &gCPUState.MultLo ), 1 );
+				int d = New();
+				LDL( 0, 1, d ); LDL( 4, 1, 2 );
+				Set( rd, d, HI_MEM );
+				STL( 2, Off( rd ) + 4, Bank( rd ) );
+			}
+			return;
+		case 24: case 25:
+			{
+				int a = Get( rs ), b = Get( rt );
+				E( ( ( op & 63 ) == 24 ? 0x300D : 0x3005 ) | NM( b, a ) );
+				Lit( (u32)&gCPUState.MultLo, 1 );
+				int hiOff = (int)( (u32)&gCPUState.MultHi - (u32)&gCPUState.MultLo );
+				E( 0x021A ); E( 0x030A );		// sts macl,r2 ; sts mach,r3
+				STL( 2, 0, 1 ); STL( 3, hiOff, 1 );
+				E( 0x4200 ); E( 0x322A ); STL( 2, 4, 1 );
+				E( 0x4300 ); E( 0x333A ); STL( 3, hiOff + 4, 1 );
+			}
+			return;
+		case 32: case 33:
+			if( rd )
+			{
+				int a = Get( rs ), b = Get( rt ), d = New();
+				if( rt == 0 ) MOV( a, d ); else if( rs == 0 ) MOV( b, d ); else { MOV( a, d ); ADD( b, d ); }
+				bool v = ( rt == 0 && sVer[rs] ) || ( rs == 0 && sVer[rt] );
+				Set( rd, d, HI_SIGN ); sVer[rd] = v;
+			}
+			return;
+		case 34: case 35:	{ int a = Get( rs ), b = Get( rt ), d = New(); MOV( a, d ); E( 0x3008 | NM( d, b ) ); Set( rd, d, HI_SIGN ); } return;
+		case 36:	Logic( op, 0x2009, false ); return;
+		case 37:	{ bool v = ( rt == 0 && sVer[rs] ) || ( rs == 0 && sVer[rt] ); Logic( op, 0x200B, false ); if( rd ) sVer[rd] = v; } return;
+		case 38:	Logic( op, 0x200A, false ); return;
+		case 39:	Logic( op, 0x200B, true ); return;
+		case 42: case 43:	// comparaison 32 bits, comme le dynarec PSP
+			{ int a = Get( rs ), b = Get( rt ), d = New(); E( ( ( op & 63 ) == 42 ? 0x3007 : 0x3006 ) | NM( b, a ) ); E( 0x0029 | ( d << 8 ) ); Set( rd, d, HI_ZERO ); }
+			return;
+		}
+		return;
+
+	case 8: case 9:
+		if( rt )
+		{
+			if( sKnown[rs] )
+			{
+				u32 v = sConst[rs] + iIMM; int d = New(); LI( v, d );
+				Set( rt, d, HI_SIGN ); sKnown[rt] = 1; sConst[rt] = v;
+			}
+			else
+			{
+				bool v = sVer[rs]; int a = Get( rs ), d = New(); MOV( a, d );
+				if( iIMM >= -128 && iIMM <= 127 ) ADDI( iIMM, d ); else { LI( iIMM, 1 ); ADD( 1, d ); }
+				Set( rt, d, HI_SIGN ); sVer[rt] = v;
+			}
+		}
+		return;
+	case 10: case 11:
+		{ int a = Get( rs ), d = New(); LI( iIMM, 1 ); E( ( ( op >> 26 ) == 10 ? 0x3007 : 0x3006 ) | NM( 1, a ) ); E( 0x0029 | ( d << 8 ) ); Set( rt, d, HI_ZERO ); }
+		return;
+	case 12:
+		{
+			u32 k = op & 0xFFFF; int a = Get( rs ), d = New();
+			if( k < 256 ) { MOV( a, 0 ); E( 0xC900 | k ); MOV( 0, d ); }
+			else if( k == 0xFFFF ) E( 0x600D | NM( d, a ) );
+			else { LI( k, d ); E( 0x2009 | NM( d, a ) ); }
+			Set( rt, d, HI_ZERO );
+		}
+		return;
+	case 13: case 14:
+		if( rt )
+		{
+			u32 k = op & 0xFFFF; bool x = ( op >> 26 ) == 14;
+			if( sKnown[rs] )
+			{
+				u32 v = x ? sConst[rs] ^ k : sConst[rs] | k; int d = New(); LI( v, d );
+				Set( rt, d, HI_SIGN ); sKnown[rt] = 1; sConst[rt] = v;
+				return;
+			}
+			int hk = HiKnown( rs ) ? HI_SIGN : HI_MEM;
+			if( hk == HI_MEM && rs != rt ) LoadHi( rs, 3 );
+			int a = Get( rs ), d = New();
+			LI( k, d ); E( ( x ? 0x200A : 0x200B ) | NM( d, a ) );
+			Set( rt, d, hk );
+			if( hk == HI_MEM && rs != rt ) STL( 3, Off( rt ) + 4, Bank( rt ) );
+		}
+		return;
+	case 15:
+		if( rt ) { u32 v = op << 16; int d = New(); LI( v, d ); Set( rt, d, HI_SIGN ); sKnown[rt] = 1; sConst[rt] = v; }
+		return;
+
+	case 32: case 36:	{ Addr( op, pc, n ); int d = New(); E( 0xCA03 ); E( 0x000C | NM( d, 12 ) ); if( ( op >> 26 ) == 36 ) E( 0x600C | NM( d, d ) ); Set( rt, d, ( op >> 26 ) == 36 ? HI_ZERO : HI_SIGN ); } return;
+	case 33: case 37:	{ Addr( op, pc, n ); int d = New(); E( 0xCA02 ); E( 0x000D | NM( d, 12 ) ); if( ( op >> 26 ) == 37 ) E( 0x600D | NM( d, d ) ); Set( rt, d, ( op >> 26 ) == 37 ? HI_ZERO : HI_SIGN ); } return;
+	case 35:	{ Addr( op, pc, n ); int d = New(); E( 0x000E | NM( d, 12 ) ); Set( rt, d, HI_SIGN ); } return;
+	case 55:
+		{
+			Addr( op, pc, n ); E( 0x000E | NM( 3, 12 ) ); ADDI( 4, 0 ); int d = New(); E( 0x000E | NM( d, 12 ) );
+			Set( rt, d, HI_MEM ); if( rt ) STL( 3, Off( rt ) + 4, Bank( rt ) );
+		}
+		return;
+	case 40:	{ int v = Get( rt ); Addr( op, pc, n ); E( 0xCA03 ); E( 0x0004 | NM( 12, v ) ); } return;
+	case 41:	{ int v = Get( rt ); Addr( op, pc, n ); E( 0xCA02 ); E( 0x0005 | NM( 12, v ) ); } return;
+	case 43:	{ int v = Get( rt ); Addr( op, pc, n ); E( 0x0006 | NM( 12, v ) ); } return;
+	case 63:	{ LoadHi( rt, 3 ); int v = Get( rt ); Addr( op, pc, n ); E( 0x0006 | NM( 12, 3 ) ); ADDI( 4, 0 ); E( 0x0006 | NM( 12, v ) ); } return;
+
+	case 49:	{ Addr( op, pc, n ); int s = 4 + FAlloc(); E( 0xF006 | NM( s, 12 ) ); FSet( rt, s ); } return;
+	case 57:
+		{
+			int s = FGet( rt );
+			Addr( op, pc, n ); E( 0xF007 | NM( 12, s ) );
+		}
+		return;
+	case 53:	// LDC1, FR=0 : mot haut dans ft+1
+		{
+			Addr( op, pc, n );
+			int s = 4 + FAlloc(), t = 4 + FAlloc();
+			E( 0xF006 | NM( s, 12 ) ); ADDI( 4, 0 ); E( 0xF006 | NM( t, 12 ) );
+			FSet( rt + 1, s ); FSet( rt, t );
+		}
+		return;
+	case 61:
+		{
+			int s = FGet( rt + 1 ), t = FGet( rt );
+			Addr( op, pc, n );
+			E( 0xF007 | NM( 12, s ) ); ADDI( 4, 0 ); E( 0xF007 | NM( 12, t ) );
+		}
+		return;
+
+	case 17:
+		{
+			const int fs = iRD, ft = iRT, fd = iSA;
+			if( rs == 0 )		// MFC1
+			{
+				if( rt == 0 ) return;
+				int d = New(), in = -1;
+				for( int i = 0; i < 8; i++ ) if( sFSlot[i] == fs ) in = 4 + i;
+				if( in >= 0 ) { E( 0xF01D | ( in << 8 ) ); E( 0x005A | ( d << 8 ) ); }
+				else { MOVI( fs * 8 - 128, 0 ); E( 0x000E | NM( d, 14 ) ); }
+				Set( rt, d, HI_SIGN );
+			}
+			else if( rs == 4 )	// MTC1
+			{
+				int a = Get( rt ), s = 4 + FAlloc();
+				E( 0x405A | ( a << 8 ) ); E( 0xF00D | ( s << 8 ) );
+				FSet( fs, s );
+			}
+			else if( rs == 20 )	// CVT.S.W : le registre contient un entier brut
+			{
+				int a = FGet( fs ), d = 4 + FAlloc();
+				E( 0xF01D | ( a << 8 ) ); E( 0xF02D | ( d << 8 ) );
+				FSet( fd, d );
+			}
+			else switch( op & 63 )
+			{
+			case 0: case 1: case 2:
+				{
+					int a = FGet( fs ), b = FGet( ft ), d = 4 + FAlloc();
+					E( 0xF00C | NM( d, a ) ); E( 0xF000 | ( op & 3 ) | NM( d, b ) );
+					FSet( fd, d );
+				}
+				return;
+			case 4: case 5: case 6: case 7:
+				{
+					int a = FGet( fs ), d = 4 + FAlloc();
+					E( 0xF00C | NM( d, a ) );
+					if( ( op & 63 ) == 4 ) E( 0xF06D | ( d << 8 ) );
+					if( ( op & 63 ) == 5 ) E( 0xF05D | ( d << 8 ) );
+					if( ( op & 63 ) == 7 ) E( 0xF04D | ( d << 8 ) );
+					FSet( fd, d );
+				}
+				return;
+			case 13:	// TRUNC.W.S
+				{ int a = FGet( fs ), d = 4 + FAlloc(); E( 0xF03D | ( a << 8 ) ); E( 0xF00D | ( d << 8 ) ); FSet( fd, d ); }
+				return;
+			case 50:	{ int a = FGet( fs ), b = FGet( ft ); E( 0xF004 | NM( a, b ) ); E( 0x0229 ); SetC(); } return;
+			case 60:	{ int a = FGet( fs ), b = FGet( ft ); E( 0xF005 | NM( b, a ) ); E( 0x0229 ); SetC(); } return;
+			case 62:	{ int a = FGet( fs ), b = FGet( ft ); E( 0xF005 | NM( b, a ) ); E( 0x0229 ); E( 0xF004 | NM( b, a ) ); E( 0x0329 ); E( 0x223B ); SetC(); } return;
+			}
+		}
+		return;
+	}
+}
+
+//--- branchements ---------------------------------------------------------------------
+// Emet la condition dans T ; renvoie true si T=1 veut dire "branche prise"
+static bool Cond( u32 op )
+{
+	sPin = 0;
+	const int rs = iRS, rt = iRT;
+	switch( op >> 26 )
+	{
+	case 1:		E( 0x4011 | ( Get( rs ) << 8 ) ); return rt & 1;
+	case 4: case 20: case 5: case 21:
+		{
+			bool eq = ( op >> 26 ) == 4 || ( op >> 26 ) == 20;
+			if( rt == 0 ) { int a = Get( rs ); E( 0x2008 | NM( a, a ) ); }
+			else if( rs == 0 ) { int a = Get( rt ); E( 0x2008 | NM( a, a ) ); }
+			else { int a = Get( rs ), b = Get( rt ); E( 0x3000 | NM( a, b ) ); }
+			return eq;
+		}
+	case 6: case 22:	E( 0x4015 | ( Get( rs ) << 8 ) ); return false;
+	case 7: case 23:	E( 0x4015 | ( Get( rs ) << 8 ) ); return true;
+	case 17:
+		Lit( (u32)&g_qwCCR[1][31]._u32[0], 1 ); E( 0x6012 );
+		E( 0x4029 ); E( 0xC880 );				// shlr16 r0 ; tst #0x80,r0
+		return !( rt & 1 );						// T=1 : C=0
+	}
+	return true;
+}
+
+static bool Branch( u32 op, u32 ds, u32 pc, int n )
+{
+	const u32 o = op >> 26;
+	const bool isJr = o == 0, isJ = o == 2 || o == 3;
+	const bool likely = ( o >= 20 && o <= 23 ) || ( o == 1 && ( iRT & 2 ) ) || ( o == 17 && ( iRT & 2 ) );
+
+	if( IsBranch( ds ) || !Class( ds ) ) return false;
+	if( o == 1 && iRT > 3 ) return false;
+	if( !isJr && !isJ && (s16)op == -1 ) return false;		// boucle d'attente : SpeedHack
+	u32 target = isJ ? ( pc & 0xF0000000 ) | ( ( op & 0x03FFFFFF ) << 2 ) : pc + 4 + ( iIMM << 2 );
+	if( isJ && target == pc ) return false;
+	if( o == 3 && ( Reads( ds, 31 ) || Dest( ds ) == 31 ) ) return false;
+	if( isJr && ( op & 63 ) == 9 && ( iRD == iRS || Reads( ds, iRD ) || Dest( ds ) == (int)iRD ) ) return false;
+
+	if( o == 17 ) FpuCheck( pc, n );
+
+	if( isJ || isJr )
+	{
+		int d = Dest( ds );
+		bool save = isJr && d && d == (int)iRS;
+		if( save ) { sPin = 0; STL( Get( iRS ), 0, 15 ); }
+		Op( ds, pc, n );
+		sPin = 0;
+		if( o == 3 || ( isJr && ( op & 63 ) == 9 && iRD ) )
+		{
+			int m = o == 3 ? 31 : iRD, r = New();
+			LI( pc + 8, r ); Set( m, r, HI_SIGN );
+		}
+		FlushHi();
+		if( isJ ) { ExitLink( target, n + 2 ); return true; }
+		sPin = 0;
+		if( save ) LDL( 0, 15, 4 ); else { int a = Get( iRS ); MOV( a, 4 ); }
+		Lit( sIndirect, 1 );
+		JMP( 1 ); ADDI( -( n + 2 ), 13 );
+		return true;
+	}
+
+	if( likely )
+	{
+		FlushHi();
+		bool pol = Cond( op );
+		E( pol ? 0x8901 : 0x8B01 );
+		u16 * b = sP; E( 0xA000 ); NOP();
+		Op( ds, pc, n );
+		FlushHi();
+		ExitLink( target, n + 2 );
+		Patch12( b );
+		ExitLink( pc + 8, n + 1 );
+		return true;
+	}
+
+	int d = Dest( ds );
+	bool conflict = o == 17 ? ( ds >> 26 ) == 17 : d && ( d == (int)iRS || ( o != 1 && o != 6 && o != 7 && d == (int)iRT ) );
+	bool pol;
+	if( conflict )
+	{
+		pol = Cond( op );
+		E( 0x0029 ); STL( 0, 0, 15 );
+		Op( ds, pc, n );
+		FlushHi();
+		LDL( 0, 15, 0 ); E( 0x2008 );			// tst r0,r0 : T inverse
+		pol = !pol;
+	}
+	else
+	{
+		Op( ds, pc, n );
+		FlushHi();
+		pol = Cond( op );
+	}
+	u16 * b = sP; E( pol ? 0x8B00 : 0x8900 );
+	ExitLink( target, n + 2 );
+	Patch8( b );
+	ExitLink( pc + 8, n + 2 );
+	return true;
+}
+
+//--- mise en place ----------------------------------------------------------------------
+static void Reset()
+{
+	memset( sTable, 0, sizeof( sTable ) );
+	for( int i = 0; i < JIT_HASH; i++ ) sTable[i].pc = 1;
+	memset( sPage, 0, sizeof( sPage ) );
+	sP = sStart; sNLit = 0; sNStub = 0; sAny = false; sLastLink = NULL;
+	sFlushes++;
+}
+static bool Init()
+{
+	if( !sBuf ) sBuf = (u8 *)memalign( 32, JIT_BYTES );
+	if( !sBuf ) return false;
+	sP = (u16 *)sBuf; sNLit = 0;
+
+	sEnter = (s32 (*)( u32, s32 ))sP;
+	for( int i = 8; i <= 14; i++ ) E( 0x2F06 | ( i << 4 ) );
+	E( 0x4F22 ); ADDI( -8, 15 );
+	MOV( 5, 13 );
+	Lit( (u32)&gGPR[0], 8 ); Lit( (u32)&gGPR[8], 9 ); Lit( (u32)&gGPR[16], 10 ); Lit( (u32)&gGPR[24], 11 );
+	Lit( (u32)g_pMemoryBuffers[ MEM_RD_RAM ] - 0x80000000u, 12 );
+	Lit( (u32)&g_qwCPR[1][16], 14 );
+	JMP( 4 ); NOP();
+	Pool();
+
+	u16 * br[4];
+	for( int k = 0; k < 4; k++ )
+	{
+		if( (u32)sP & 2 ) NOP();
+		sExit[k] = (u32)sP; MOVI( k, 2 ); br[k] = sP; E( 0xA000 ); NOP();
+	}
+	for( int k = 0; k < 4; k++ ) Patch12( br[k] );
+	Lit( (u32)&sRet, 1 );
+	STL( 4, 0, 1 ); STL( 13, 4, 1 ); STL( 2, 8, 1 ); STL( 0, 12, 1 );
+	ADDI( 8, 15 ); E( 0x4F26 );
+	for( int i = 14; i >= 9; i-- ) E( 0x60F6 | ( i << 8 ) );
+	E( 0x000B ); E( 0x68F6 );
+	Pool();
+
+	sIndirect = (u32)sP;
+	MOV( 4, 0 ); E( 0x4000 );					// index = ( pc << 1 ) & masque
+	Lit( ( JIT_HASH - 1 ) * 8, 1 ); E( 0x2019 );
+	Lit( (u32)sTable, 1 ); ADD( 0, 1 );
+	LDL( 0, 1, 2 ); LDL( 4, 1, 1 );
+	E( 0x3240 );								// cmp/eq r4,r2
+	u16 * b = sP; E( 0x8B00 );
+	MOVI( 1, 2 ); E( 0x3120 );					// entree "a interpreter" ?
+	u16 * b2 = sP; E( 0x8900 );
+	JMP( 1 ); NOP();
+	Patch8( b ); Patch8( b2 );
+	Lit( sExit[ K_MISS ], 1 ); JMP( 1 ); NOP();
+	Pool();
+	if( (u32)sP & 2 ) NOP();
+	while( (u32)sP & 31 ) NOP();
+	sStart = sP;
+	icache_flush_range( (u32)sBuf, (u8 *)sP - sBuf );
+	Reset();
+	return true;
+}
+
+static u32 Compile( const u32 pc0, const u32 * ip )
+{
+	if( (u8 *)sP > sBuf + JIT_BYTES - 16384 ) Reset();
+	SEntry & e = sTable[ ( pc0 >> 2 ) & ( JIT_HASH - 1 ) ];
+	e.pc = pc0;
+	sPage[ ( pc0 >> 12 ) & 1023 ] = 1;
+
+	sFpuBits = ( g_qwCPR[0][C0_SR]._u32[0] >> 24 ) & 4;
+	const u32 first = ip[0];
+	if( IsBranch( first ) ? !Class( ip[1] ) || IsBranch( ip[1] ) : !Class( first ) )
+	{
+		e.code = 1;
+		return 1;
+	}
+
+	while( (u32)sP & 31 ) NOP();
+	u16 * const start = sP;
+	Forget(); sTick = 0; sFpuOk = false; sNStub = 0; sNLit = 0;
+	memset( sAge, 0, sizeof( sAge ) ); memset( sFAge, 0, sizeof( sFAge ) );
+	memset( sHi, HI_MEM, 32 ); memset( sVer, 0, 32 ); memset( sKnown, 0, 32 );
+	sKnown[0] = 1; sConst[0] = 0;
+
+	E( 0x4D15 );								// cmp/pl r13 : evenement en attente ?
+	SlowUnlessT( pc0, -1 );
+
+	int n = 0;
+	u32 pc = pc0;
+	for( ;; )
+	{
+		const u32 op = ip[n];
+		PoolCheck( true );
+		if( IsBranch( op ) )
+		{
+			if( Branch( op, ip[n + 1], pc, n ) ) { sPage[ ( ( pc + 4 ) >> 12 ) & 1023 ] = 1; break; }
+			goto stop;
+		}
+		if( !Class( op ) ) goto stop;
+		{
+			// Acces a adresse constante hors RAM (registres materiels) : interpreteur
+			u32 o = op >> 26;
+			if( o >= 32 && iRS && sKnown[ iRS ] && ( sConst[ iRS ] + iIMM - 0x80000000u ) >= gRamSize ) goto stop;
+		}
+		Op( op, pc, n );
+		n++; pc += 4;
+		sPage[ ( pc >> 12 ) & 1023 ] = 1;
+		if( n >= JIT_MAXOPS || sNStub > 48 ) { FlushHi(); ExitLink( pc, n ); break; }
+		continue;
+
+	stop:
+		if( n == 0 ) { sP = start; sNLit = 0; sNStub = 0; e.code = 1; return 1; }
+		FlushHi();
+		Lit( pc, 4 ); Lit( sExit[ K_INTERP ], 1 ); JMP( 1 ); ADDI( -n, 13 );
+		break;
+	}
+	PoolCheck( false );
+	EmitStubs();
+	Pool();
+	icache_flush_range( (u32)start, (u8 *)sP - (u8 *)start );
+	e.code = (u32)start;
+	sAny = true; sBlocks++;
+	return e.code;
+}
+
+static inline u32 Find( u32 pc, const u32 * ip )
+{
+	SEntry & e = sTable[ ( pc >> 2 ) & ( JIT_HASH - 1 ) ];
+	if( e.pc == pc ) return e.code;
+	return Compile( pc, ip );
+}
+} // namespace SH4
+
+// Du code N64 a peut-etre change (instruction CACHE, DMA) : on repart a zero si la page contient un bloc
+void Dynarec_InvalidateRange( u32 address, u32 length )
+{
+	if( !SH4::sAny ) return;
+	u32 a = ( address & 0x1FFFFFFF ) >> 12, b = ( ( address & 0x1FFFFFFF ) + length - 1 ) >> 12;
+	for( ; a <= b && a < 1024; a++ )
+		if( SH4::sPage[a] ) { SH4::Reset(); return; }
+}
+void Dynarec_InvalidateAll()	{ if( SH4::sAny ) SH4::Reset(); }
+
+void Dynarec_Stats()
+{
+	dbgio_printf( "[JIT] blocs=%lu vidages=%lu interp=%lu liens=%lu ratees=%lu octets=%lu\n", SH4::sBlocks, SH4::sFlushes, SH4::sInterp, SH4::sLinks, SH4::sMiss, (u32)( (u8 *)SH4::sP - SH4::sBuf ) );
+	for( int k = 0; k < 6; k++ )
+	{
+		int b = 0;
+		for( int i = 1; i < 256; i++ ) if( SH4::sWhy[i] > SH4::sWhy[b] ) b = i;
+		if( !SH4::sWhy[b] ) break;
+		dbgio_printf( "   op %s%d x%lu (ex. pc %08lx)\n", b >= 128 ? "SPECIAL " : "", b & 127, SH4::sWhy[b], SH4::sWhyPc[b] );
+		SH4::sWhy[b] = 0;
+	}
+	memset( SH4::sWhy, 0, sizeof( SH4::sWhy ) );
+	SH4::sInterp = SH4::sBlocks = SH4::sFlushes = SH4::sLinks = SH4::sMiss = 0;
+}

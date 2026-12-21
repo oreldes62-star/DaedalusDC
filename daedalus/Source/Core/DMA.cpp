@@ -412,6 +412,9 @@ void DMA_PI_CopyToRDRAM()
 
 	if(copy_succeeded)
 	{
+#ifdef DAEDALUS_DC
+		{ extern void Dynarec_InvalidateRange( u32, u32 ); Dynarec_InvalidateRange( mem_address, pi_length_reg ); }
+#endif
 		s_nTotalDmaTransferSize += pi_length_reg;
 
 #ifdef DAEDALUS_ENABLE_OS_HOOKS
