@@ -25,7 +25,14 @@ bool Front_SkipFrame();			// true : ne pas dessiner cette image
 bool Front_LoadSave( int kind, u8 * data, u32 size );	// octets dans l'ordre N64
 void Front_SaveChanged( int kind );
 void Front_AudioPush( const u32 * samples, u32 count );	// mots N64 : gauche<<16 | droite
-enum { SAVE_EEPROM, SAVE_SRAM, SAVE_MEMPAK };
+enum { SAVE_EEPROM, SAVE_SRAM, SAVE_MEMPAK, SAVE_FLASH, SAVE_KINDS };
+bool Flash_Active();
+void Flash_Open( bool on );
+u8 * Flash_Data();
+void Flash_Command( u32 c );
+void * Flash_StatusPtr( u32 offset );
+void Flash_DmaRead( u32 dram, u32 cart, u32 len );
+void Flash_DmaWrite( u32 dram, u32 cart, u32 len );
 
 // --- Fournis par le coeur
 u32  Core_SaveSize( int kind );				// 0 : inutilise par ce jeu

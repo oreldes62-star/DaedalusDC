@@ -943,12 +943,15 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 			// Le retard sert au saut d'images automatique.
 			{
 				u64 t = timer_us_gettime64();
+				s64 d = s64( gNextVIUs - t );
+				if( gNextVIUs == 0 || d > 100000 ) gNextVIUs = t;
 #ifndef DC_BENCH
-				if( gNextVIUs > t && gNextVIUs - t < 100000 ) { while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = timer_us_gettime64(); } while( timer_us_gettime64() < gNextVIUs ) ; t = gNextVIUs; }
-				else
+				else if( d > 0 ) { while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = timer_us_gettime64(); } while( timer_us_gettime64() < gNextVIUs ) ; t = gNextVIUs; }
 #endif
-				if( t > gNextVIUs + 100000 || gNextVIUs > t ) gNextVIUs = t;
-				gFrontLagUs = u32( t - gNextVIUs );
+				// En retard : on garde une avance de 100 ms a rattraper, pour ne pas
+				// attendre sur les images legeres alors que la moyenne est trop lente
+				else if( d < -200000 ) gNextVIUs = t - 100000;
+				gFrontLagUs = t > gNextVIUs ? u32( t - gNextVIUs ) : 0;
 				gNextVIUs += u32( gTvRefreshFrequency * 1000000.0f );
 			}
 			Front_VBlank();

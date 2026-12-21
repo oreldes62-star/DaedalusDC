@@ -585,6 +585,11 @@ static void WriteValue_Cartridge( u32 address, u32 value )
 
 	physical_addr = K0_TO_PHYS(address);		// & 0x1FFFFFFF;
 
+	if (physical_addr >= PI_DOM2_ADDR2 && physical_addr < PI_DOM1_ADDR2 && Flash_Active())
+	{
+		if( physical_addr - PI_DOM2_ADDR2 == 0x10000 ) Flash_Command( value );
+		return;
+	}
 	if (physical_addr >= PI_DOM2_ADDR1 && physical_addr < PI_DOM1_ADDR1)
 	{
 		if (!g_bSRAMUsed)

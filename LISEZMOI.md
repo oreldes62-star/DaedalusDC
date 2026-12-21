@@ -1,0 +1,44 @@
+# DaedalusDC, version de travail 4
+
+Emulateur Nintendo 64 pour Dreamcast. Base : DaedalusDC R8 de Simpson474 (2008),
+d'apres Daedalus PSP de StrmnNrmn. Son HLE d'Azimer / StrmnNrmn (DaedalusX64).
+Interface de DreamAdvance / snes-dc. Licence GPL v2. Aucune ROM n'est incluse.
+
+## Commandes en jeu (modifiables : menu Controller)
+Stick : stick / A : A / B : B / X : Z / gachettes : L et R / Start : Start
+Croix : boutons C ; Y maintenu + croix : croix N64
+**L + R + Start : menu**
+
+## Menu
+- Liste des jeux (`/cd/roms`), recents, favoris (Y), jaquettes, 8 themes avec musique
+- Options : saut d'images, textures lissees ou non, scanlines, son, images/s,
+  sauvegarde automatique, Controller Pak, recompilateur ou interpreteur
+- En jeu : etats (save states), capture (carte SD), reglages par jeu, reset, retour au menu
+
+## Sauvegardes
+- Sauvegarde du jeu (EEPROM, SRAM, FlashRAM) : ecrite toute seule environ 1,5 s apres le jeu,
+  sur la premiere VMU (2 blocs pour Mario 64) ou sur carte SD (`/sd/daedalusdc/saves`).
+- Etats : 9 par jeu sur carte SD. Sans carte SD, un seul, garde en memoire : il est
+  perdu a l'extinction (trop gros pour une VMU, environ 1,5 Mo).
+
+## Faire son disque
+Mettre ses ROMs (.z64 .v64 .n64) dans `disque/roms`, puis :
+`python3 sources/tools/make_cdi.py disque disque/IP.BIN disque/1ST_READ.BIN daedalus.cdi`
+(il faut genisoimage et cdi4dc ; `--boxart` telecharge les jaquettes)
+
+## Limites connues
+- Teste seulement dans Flycast, avec Super Mario 64 (Europe). Pas encore sur une vraie console.
+- La tete de Mario de l'ecran titre tourne a environ 70 % de la vitesse : le son y hache.
+  En jeu (chateau, eau) : environ 100 %.
+- La carte SD et le Controller Pak n'ont pas pu etre testes.
+- FlashRAM verifiee avec une ROM de test seulement (aucun vrai jeu essaye).
+  Une sauvegarde FlashRAM prend quelques blocs de VMU (128 Ko compresses).
+
+## Compiler
+KallistiOS (gcc 14) avec libparallax, libkmg, libvorbis, libogg et zlib (kos-ports) :
+`make -f Makefile.kos`
+
+## Nouveautes de la version 4
+- FlashRAM (Paper Mario, Majora's Mask, Pokemon Stadium... selon daedalus.ini)
+- Limiteur de vitesse corrige : quand la console est en retard, elle ne
+  s'arrete plus sur les images legeres (ecran titre : 65 % -> environ 70 %)

@@ -334,6 +334,7 @@ void ROM_ReBoot()
 	
 	g_dwNumFrames = 0;
 	AudioDC_Reset();
+	Flash_Open( g_ROM.settings.SaveType == SAVE_TYPE_FLASH );
 
 #ifdef DAEDALUS_ENABLE_OS_HOOKS
 	Patch_Reset();
@@ -444,7 +445,11 @@ bool ROM_LoadFile(const char * filename)
 	{
 		RomSettings	settings;
 
-		if ( !CRomSettingsDB::Get()->GetSettings( rom_id, &settings ) )
+		bool found = CRomSettingsDB::Get()->GetSettings( rom_id, &settings );
+#ifdef DC_STAT
+		printf( "[ROM] id %08x%08x-%02x ini %s\n", rom_id.CRC[0], rom_id.CRC[1], rom_id.CountryID, found ? "oui" : "non" );
+#endif
+		if ( !found )
 		{
 			ROM_ResetSettings( &settings );
 

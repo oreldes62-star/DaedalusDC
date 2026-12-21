@@ -91,7 +91,7 @@ def main():
         convert_theme_music(os.path.join(data, "themes"))
         iso = os.path.join(tmp, "data.iso")
         subprocess.run([iso_tool, "-quiet", "-C", "0,%d" % DATA_LBA,
-                        "-V", "DREAMADVANCE", "-G", ip_bin, "-l", "-r", "-J", "-joliet-long",
+                        "-V", "DAEDALUSDC", "-G", ip_bin, "-l", "-r", "-J", "-joliet-long",
                         "-o", iso, data], check=True,
                        stderr=subprocess.DEVNULL)
         subprocess.run([cdi4dc, iso, os.path.abspath(out_cdi)], check=True,

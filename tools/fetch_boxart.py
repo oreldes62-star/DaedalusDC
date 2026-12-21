@@ -34,7 +34,7 @@ RAW = "https://raw.githubusercontent.com/%s/master/%%s/" % REPO
 # libretro folder -> folder on the disc
 KINDS = [("Named_Boxarts", "boxart"), ("Named_Titles", "titles")]
 TREE = "https://api.github.com/repos/%s/git/trees/master?recursive=1" % REPO
-ROM_EXT = {".gba", ".agb", ".bin", ".zip"}
+ROM_EXT = {".z64", ".v64", ".n64", ".rom"}
 MAX_SIDE = 256
 REGION_ORDER = ["Europe", "France", "Germany", "USA", "World", "Japan"]
 
@@ -47,7 +47,7 @@ def libretro_name(name):
 
 
 def fetch(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "dreamadvance-boxart"})
+    req = urllib.request.Request(url, headers={"User-Agent": "daedalusdc-boxart"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read()
 

@@ -467,7 +467,7 @@ bool Front_SkipFrame()
 		return (count++ % gFrontSkip) != 0;
 	if (gFrontSkip == 1)
 		return false;
-	if (gFrontLagUs > Core_VIPeriodUs() * 3 / 2 && in_row < 2)
+	if (gFrontLagUs > Core_VIPeriodUs() * 3 / 2 && in_row < 1)
 	{
 		++in_row;
 		return true;
@@ -599,8 +599,8 @@ static void game_sound_stop()
    SD card: <root>/saves/<game>.eep / .sra / .mpk (raw, like other
    emulators). No SD card: the first VMU, compressed. */
 
-static const char* save_ext[3] = { "eep", "sra", "mpk" };
-static uint32 save_sum[3];
+static const char* save_ext[SAVE_KINDS] = { "eep", "sra", "mpk", "fla" };
+static uint32 save_sum[SAVE_KINDS];
 static volatile uint32 save_dirty = 0;
 static uint64 save_time = 0;
 
@@ -725,7 +725,7 @@ static void flush_saves()
 	uint32 d = save_dirty;
 	save_dirty = 0;
 	int done = 0;
-	for (int k = 0; k < 3; ++k)
+	for (int k = 0; k < SAVE_KINDS; ++k)
 		if (d & (1 << k))
 		{
 			int r = write_save(k, false);
@@ -1287,7 +1287,7 @@ void OnWriteSave(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
 {
 	int done = 0;
 	save_dirty = 0;
-	for (int k = 0; k < 3; ++k)
+	for (int k = 0; k < SAVE_KINDS; ++k)
 	{
 		int r = write_save(k, true);
 		if (r < 0) done = -1;

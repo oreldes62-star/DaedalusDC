@@ -371,6 +371,11 @@ void DMA_PI_CopyToRDRAM()
 		cart_address -= PI_DOM1_ADDR1;
 		copy_succeeded = RomBuffer::CopyToRam( g_pu8RamBase, mem_address, gRamSize, cart_address, pi_length_reg );
 	}
+	else if ( IsDom2Addr2( cart_address ) && Flash_Active() )
+	{
+		Flash_DmaRead( mem_address, cart_address - PI_DOM2_ADDR2, pi_length_reg );
+		copy_succeeded = true;
+	}
 	else if ( IsDom2Addr2( cart_address ) )
 	{
 		//DBGConsole_Msg(0, "[YReading from Cart domain 2/addr2]");
@@ -481,6 +486,11 @@ void DMA_PI_CopyFromRDRAM()
 		cart_address -= PI_DOM1_ADDR1;
 
 		copy_succeeded = RomBuffer::CopyFromRam( cart_address, g_pu8RamBase, mem_address, gRamSize, pi_length_reg );
+	}
+	else if ( IsDom2Addr2( cart_address ) && Flash_Active() )
+	{
+		Flash_DmaWrite( mem_address, cart_address - PI_DOM2_ADDR2, pi_length_reg );
+		copy_succeeded = true;
 	}
 	else if ( IsDom2Addr2( cart_address ) )
 	{

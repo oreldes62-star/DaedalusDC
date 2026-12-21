@@ -592,6 +592,10 @@ static void * ReadROM( u32 address )
 		offset = physical_addr - PI_DOM1_ADDR1;
 		p_mem = RomBuffer::GetAddressRaw( offset );
 	}
+	else if (physical_addr >= PI_DOM2_ADDR2 && physical_addr < PI_DOM1_ADDR2 && Flash_Active())
+	{
+		p_mem = Flash_StatusPtr( physical_addr - PI_DOM2_ADDR2 );
+	}
 	else if (physical_addr >= PI_DOM2_ADDR2 && physical_addr < PI_DOM1_ADDR2)
 	{
 		if (!g_bSRAMUsed)

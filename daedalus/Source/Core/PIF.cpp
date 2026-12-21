@@ -1219,6 +1219,7 @@ u32 Core_SaveSize( int kind )
 	u32 n = 0;
 	if( kind == SAVE_EEPROM ) Pif()->Eeprom( &n );
 	else if( kind == SAVE_SRAM ) n = g_bSRAMUsed ? 32768 : 0;
+	else if( kind == SAVE_FLASH ) n = Flash_Active() ? 0x20000 : 0;
 	else n = gFrontMempak ? 32768 : 0;
 	return n;
 }
@@ -1226,6 +1227,7 @@ u32 Core_SaveSize( int kind )
 void Core_GetSave( int kind, u8 * out )
 {
 	u32 n = Core_SaveSize( kind ), e;
+	if( kind == SAVE_FLASH ) { memcpy( out, Flash_Data(), n ); return; }
 	if( kind == SAVE_MEMPAK ) { memcpy( out, Pif()->Mempack(), n ); return; }
 	const u8 * p = kind == SAVE_EEPROM ? Pif()->Eeprom( &e ) : (const u8 *)g_pMemoryBuffers[ MEM_SRAM ];
 	for( u32 i = 0; i < n; i++ ) out[ i ] = p[ i ^ 3 ];
