@@ -316,6 +316,9 @@ void RSP_HLE_ExecuteTask()
 
 		case M_AUDTASK:
 							#ifdef HLE_AUDIO
+								#ifdef DAEDALUS_DC
+								{ extern void AudioDC_ProcessAList(); AudioDC_ProcessAList(); }
+								#endif
 								if (g_pAiPlugin != NULL)
 								{
 									//RDP_AUD_ExecuteTask(pTask);

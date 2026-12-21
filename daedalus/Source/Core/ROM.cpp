@@ -18,6 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "stdafx.h"
+#include "FrontDC.h"
 #include "ROM.h"
 #include "CPU.h"
 #include "RSP.h"
@@ -332,11 +333,12 @@ void ROM_ReBoot()
 	RSP_Reset();
 	
 	g_dwNumFrames = 0;
+	AudioDC_Reset();
 
 #ifdef DAEDALUS_ENABLE_OS_HOOKS
 	Patch_Reset();
 #endif
-	/*hr = */CController::Get()->OnRomOpen( g_ROM.settings.SaveType );
+	/*hr = */CController::Get()->OnRomOpen( g_ROM.settings.SaveType == SAVE_TYPE_UNKNOWN ? SAVE_TYPE_EEP4K : g_ROM.settings.SaveType );
 
 	//
 	// Find out the CIC type and initialise various systems based on the CIC type

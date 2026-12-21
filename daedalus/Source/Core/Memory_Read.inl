@@ -428,10 +428,7 @@ static void *Read_8450_845F( u32 address )
 			{
 				u32 len;
 				
-				if (g_pAiPlugin != NULL)
-					len = g_pAiPlugin->ReadLength();
-				else
-					len = 0;
+				{ extern u32 AudioDC_ReadLength(); len = AudioDC_ReadLength(); }
 				Memory_AI_SetRegister(AI_LEN_REG, len);
 			}
 			break;
@@ -440,7 +437,7 @@ static void *Read_8450_845F( u32 address )
 			break;
 
 		case AI_STATUS_REG:
-			Memory_AI_SetRegister(AI_STATUS_REG, 0);
+			{ extern u32 AudioDC_ReadStatus(); Memory_AI_SetRegister(AI_STATUS_REG, AudioDC_ReadStatus()); }
 			break;
 
 		case AI_DACRATE_REG:

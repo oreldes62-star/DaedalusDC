@@ -190,7 +190,7 @@ void ITexture::EndUpdate(DrawInfo *di)
 	{
         if(mWidth != mCorrectedWidth || mHeight != mCorrectedHeight)
         {
-            printf("Copy %dx%d to %dx%d (%dx%d to %dx%d)\n", mWidth, mHeight, mCorrectedWidth, mCorrectedHeight, GetWidth(), GetHeight(), GetRealWidth(), GetRealHeight());
+            if( !mpTexture->GetData() ) return;
             int size = mWidth * mHeight;
 	        int min = MIN(mCorrectedWidth, mCorrectedHeight);
 	        int mask = min - 1;

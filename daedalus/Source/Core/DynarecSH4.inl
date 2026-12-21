@@ -879,8 +879,10 @@ void Dynarec_InvalidateRange( u32 address, u32 length )
 }
 void Dynarec_InvalidateAll()	{ if( SH4::sAny ) SH4::Reset(); }
 
+u32 gJitUs = 0, gJitOps = 0;
 void Dynarec_Stats()
 {
+	dbgio_printf( "[JIT] temps=%lums ops=%luk\n", gJitUs / 100000, gJitOps / 1000 / COUNTER_INCREMENT_PER_OP ); gJitUs = gJitOps = 0;
 	dbgio_printf( "[JIT] blocs=%lu vidages=%lu interp=%lu liens=%lu ratees=%lu octets=%lu\n", SH4::sBlocks, SH4::sFlushes, SH4::sInterp, SH4::sLinks, SH4::sMiss, (u32)( (u8 *)SH4::sP - SH4::sBuf ) );
 	for( int k = 0; k < 6; k++ )
 	{
@@ -893,3 +895,26 @@ void Dynarec_Stats()
 	memset( SH4::sWhy, 0, sizeof( SH4::sWhy ) );
 	SH4::sInterp = SH4::sBlocks = SH4::sFlushes = SH4::sLinks = SH4::sMiss = 0;
 }
+
+#ifdef DC_PROF
+// Profil : un fil prioritaire note ou en est le fil principal toutes les ms
+static u32 sProf[ 1500 ]; static u32 sProfN = 0;
+extern u32 CPU_GetVerticalInterruptCount();
+static void * ProfThread( void * t )
+{
+	kthread_t * m = (kthread_t *)t;
+	while( CPU_GetVerticalInterruptCount() < DC_PROF ) thd_sleep( 5 );
+	while( sProfN < 1500 ) { thd_sleep( 1 ); sProf[ sProfN++ ] = m->context.pc; }
+	dbgio_printf( "[PROFBEGIN]\n" );
+	for( u32 i = 0; i < sProfN; i++ )
+	{
+		u32 p = sProf[i] & 0x1fffffff, best = 0, mips = 0;
+		if( p >= ( (u32)SH4::sBuf & 0x1fffffff ) && p < ( (u32)SH4::sBuf & 0x1fffffff ) + SH4::JIT_BYTES )
+			for( u32 k = 0; k < 16384; k++ ) { u32 c = (u32)SH4::sAll[k].code & 0x1ffffffe; if( SH4::sAll[k].pc && c <= p && c > best ) { best = c; mips = SH4::sAll[k].pc; } }
+		dbgio_printf( mips ? "J %lx %lx\n" : "P %lx\n", mips ? mips : p, p - best );
+	}
+	dbgio_printf( "[PROFEND]\n" );
+	return 0;
+}
+void Dynarec_ProfStart() { kthread_t * t = thd_create( 1, ProfThread, thd_current ); thd_set_prio( t, 1 ); }
+#endif

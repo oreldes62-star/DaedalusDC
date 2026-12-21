@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // Various stuff to map an address onto the correct memory region
 
 #include "stdafx.h"
+#include "FrontDC.h"
 #include <malloc.h>
 #include "Memory.h"
 
@@ -465,29 +466,11 @@ void Memory_Cleanup()
 //*****************************************************************************
 void Memory_LoadSRAM()
 {
-	TCHAR szSRAMFileName[MAX_PATH+1];
-	FILE * fp;
-	u8 b[2048];
-	u8 * pDst = (u8*)g_pMemoryBuffers[MEM_SRAM];
-
-	Dump_GetSaveDirectory(szSRAMFileName, g_ROM.szFileName, ".sra");
-
-	DBGConsole_Msg(0, "Loading sram from [C%s]", szSRAMFileName);
-
-	fp = fopen(szSRAMFileName, "rb");
-	if (fp != NULL)
-	{
-		for ( u32 d = 0; d < MemoryRegionSizes[MEM_SRAM]; d += sizeof(b) )
-		{
-			fread(b, 1, sizeof(b), fp);
-
-			for ( u32 i = 0; i < sizeof(b); i++ )
-			{
-				pDst[d+i] = b[i^0x3];
-			}
-		}
-		fclose(fp);
-	}
+	u8 * dst = (u8 *)g_pMemoryBuffers[ MEM_SRAM ];
+	u8 * b = new u8[ 32768 ];
+	if( Front_LoadSave( SAVE_SRAM, b, 32768 ) )
+		for( u32 i = 0; i < 32768; i++ ) dst[ i ^ 3 ] = b[ i ];
+	delete [] b;
 }
 
 //*****************************************************************************
@@ -495,29 +478,7 @@ void Memory_LoadSRAM()
 //*****************************************************************************
 void Memory_SaveSRAM()
 {
-	TCHAR szSRAMFileName[MAX_PATH+1];
-	FILE * fp;
-	u8 b[2048];
-	u8 * p_src = (u8*)g_pMemoryBuffers[MEM_SRAM];
-	
-
-	Dump_GetSaveDirectory(szSRAMFileName, g_ROM.szFileName, ".sra");
-
-	DBGConsole_Msg(0, "Saving sram to [C%s]", szSRAMFileName);
-
-	fp = fopen(szSRAMFileName, "wb");
-	if (fp != NULL)
-	{
-		for ( u32 d = 0; d < MemoryRegionSizes[MEM_SRAM]; d += sizeof(b) )
-		{
-			for ( u32 i = 0; i < sizeof(b); i++ )
-			{
-				b[i^0x3] = p_src[d+i];
-			}		
-			fwrite(b, 1, sizeof(b), fp);
-		}
-		fclose(fp);
-	}
+	// ecrit par l'interface (Core_GetSave)
 }
 
 //*****************************************************************************

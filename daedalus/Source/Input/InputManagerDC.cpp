@@ -19,6 +19,26 @@
 //
 //*****************************************************************************
 
+#include "../../../frontend/n64_pad.h"
+extern void Front_MenuCombo();
+
+const char * pad_act_names[ ACT_COUNT ] = { "None", "N64 A", "N64 B", "N64 Z", "N64 L", "N64 R", "Start",
+	"C Up", "C Down", "C Left", "C Right", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Hold: C / D-pad" };
+const char * pad_button_names[ PAD_BUTTONS ] = { "A button", "B button", "X button", "Y button", "Start",
+	"L trigger", "R trigger", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right" };
+const char * pad_layout_names[ PAD_LAYOUTS ] = { "Standard", "Z on trigger", "N64 D-pad", "Custom" };
+int pad_layout = 0;
+#define DC_CPAD	ACT_CUP, ACT_CDOWN, ACT_CLEFT, ACT_CRIGHT
+#define DC_DPAD	ACT_DUP, ACT_DDOWN, ACT_DLEFT, ACT_DRIGHT
+static const unsigned char sPresets[ 3 ][ PAD_BUTTONS ] = {
+	{ ACT_A, ACT_B, ACT_Z, ACT_SWAP, ACT_START, ACT_L, ACT_R, DC_CPAD },
+	{ ACT_A, ACT_B, ACT_L, ACT_SWAP, ACT_START, ACT_Z, ACT_R, DC_CPAD },
+	{ ACT_A, ACT_B, ACT_Z, ACT_SWAP, ACT_START, ACT_L, ACT_R, DC_DPAD } };
+unsigned char pad_custom[ PAD_BUTTONS ] = { ACT_A, ACT_B, ACT_Z, ACT_SWAP, ACT_START, ACT_L, ACT_R, DC_CPAD };
+const unsigned char * pad_map() { return pad_layout == PAD_CUSTOM ? pad_custom : sPresets[ pad_layout ]; }
+static const u16 sActBits[ ACT_COUNT ] = { 0, A_BUTTON, B_BUTTON, Z_TRIG, L_TRIG, R_TRIG, START_BUTTON,
+	U_CBUTTONS, D_CBUTTONS, L_CBUTTONS, R_CBUTTONS, U_JPAD, D_JPAD, L_JPAD, R_JPAD, 0 };
+
 class IInputManager : public CInputManager
 {
 	public:
@@ -84,42 +104,37 @@ bool IInputManager::GetState( OSContPad pPad[4] )
 		pPad[cont].stick_y = 0;
 	}
 
-    // Für jeden angeschlossenen Kontroller ausführen
+	const unsigned char * map = pad_map();
 	MAPLE_FOREACH_BEGIN( MAPLE_FUNC_CONTROLLER, cont_state_t, st )
-        // Abbrechen, falls am ersten Kontroller Start, Trigger links und Trigger rechts gedrückt sind
-		if( iCont == 0 && st->buttons & CONT_START && st->ltrig > 250 && st->rtrig > 250 )
-            CPU_AddJob( CPU_STOP_RUNNING );
+		// L + R + Start sur la premiere manette : menu
+		if( iCont == 0 && ( st->buttons & CONT_START ) && st->ltrig > 128 && st->rtrig > 128 )
+		{
+			Front_MenuCombo();
+			break;
+		}
+		// Stick : -128..127 -> -80..80
+		pPad[iCont].stick_x = (int)((float)st->joyx * 0.625f);
+		pPad[iCont].stick_y = (int)((float)-st->joyy * 0.625f);
 
-        // Achsen an den Emu weiterreichen (Wertebereich -128 bis 128 in Wertebereich -80 bis 80 umwandeln
-        pPad[iCont].stick_x = (int)((float)st->joyx * 0.625f);
-        pPad[iCont].stick_y = (int)((float)-st->joyy * 0.625f);
+		const bool held[ PAD_BUTTONS ] = {
+			( st->buttons & CONT_A ) != 0, ( st->buttons & CONT_B ) != 0, ( st->buttons & CONT_X ) != 0, ( st->buttons & CONT_Y ) != 0,
+			( st->buttons & CONT_START ) != 0, st->ltrig > 60, st->rtrig > 60,
+			( st->buttons & CONT_DPAD_UP ) != 0, ( st->buttons & CONT_DPAD_DOWN ) != 0, ( st->buttons & CONT_DPAD_LEFT ) != 0, ( st->buttons & CONT_DPAD_RIGHT ) != 0 };
+		bool swap = false;
+		for( int k = 0; k < PAD_BUTTONS; k++ )
+			if( held[ k ] && map[ k ] == ACT_SWAP ) swap = true;
+		for( int k = 0; k < PAD_BUTTONS; k++ )
+		{
+			if( !held[ k ] ) continue;
+			int a = map[ k ];
+			if( swap )
+			{
+				if( a >= ACT_CUP && a <= ACT_CRIGHT ) a += ACT_DUP - ACT_CUP;
+				else if( a >= ACT_DUP && a <= ACT_DRIGHT ) a -= ACT_DUP - ACT_CUP;
+			}
+			pPad[iCont].button |= sActBits[ a ];
+		}
 
-        // Buttons an den Emu weiterreichen
-        if( st->buttons & CONT_START )
-            pPad[iCont].button |= START_BUTTON;
-        if( st->buttons & CONT_A )
-            pPad[iCont].button |= A_BUTTON;
-        if( st->buttons & CONT_B )
-            pPad[iCont].button |= B_BUTTON;
-
-        // Trigger an den Emu weiterreichen
-        if( st->buttons & CONT_X )
-            pPad[iCont].button |= Z_TRIG;
-        if( st->rtrig > 16 )
-            pPad[iCont].button |= R_TRIG;
-        if( st->ltrig > 16 )
-            pPad[iCont].button |= L_TRIG;
-
-        // Steuerkreuz an den Emu weiterreichen
-        // Croix = boutons C (camera) ; avec Y maintenu = croix N64
-        const bool jpad = ( st->buttons & CONT_Y ) != 0;
-        if( st->buttons & CONT_DPAD_UP )	pPad[iCont].button |= jpad ? U_JPAD : U_CBUTTONS;
-        if( st->buttons & CONT_DPAD_DOWN )	pPad[iCont].button |= jpad ? D_JPAD : D_CBUTTONS;
-        if( st->buttons & CONT_DPAD_LEFT )	pPad[iCont].button |= jpad ? L_JPAD : L_CBUTTONS;
-        if( st->buttons & CONT_DPAD_RIGHT )	pPad[iCont].button |= jpad ? R_JPAD : R_CBUTTONS;
-
-
-		// Mit nächstem Kontroller fortfahren
 		if( ++iCont >= 4 ) break;
 	MAPLE_FOREACH_END()
 
@@ -131,7 +146,8 @@ bool IInputManager::GetState( OSContPad pPad[4] )
 		};
 		u32 vi = CPU_GetVerticalInterruptCount();
 		for( u32 i = 0; i < sizeof( script ) / sizeof( script[0] ); i++ )
-			if( vi >= script[i].a && vi < script[i].b ) { pPad[0].button = script[i].btn; pPad[0].stick_x = script[i].x; pPad[0].stick_y = script[i].y; }
+			if( vi >= script[i].a && vi < script[i].b && script[i].btn == 0xFFFF ) { static u32 done = ~0u; if( done != i ) { done = i; Front_MenuCombo(); } }
+			else if( vi >= script[i].a && vi < script[i].b ) { pPad[0].button = script[i].btn; pPad[0].stick_x = script[i].x; pPad[0].stick_y = script[i].y; }
 	}
 #endif
 	return true;

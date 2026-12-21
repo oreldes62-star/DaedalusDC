@@ -345,8 +345,7 @@ static void WriteValue_8450_845F( u32 address, u32 value )
 			// LS 3 bits ignored
 			*(u32 *)((u8 *)g_pMemoryBuffers[MEM_AI_REG] + offset) = value;
 
-			if (g_pAiPlugin != NULL)
-				g_pAiPlugin->LenChanged();
+			{ extern void AudioDC_LenChanged(); AudioDC_LenChanged(); }
 			//MemoryDoAI();
 			break;
 

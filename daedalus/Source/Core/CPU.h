@@ -79,6 +79,7 @@ struct DBG_BreakPoint
 #define CPU_CHECK_INTERRUPTS				0x00000002
 #define CPU_STOP_RUNNING					0x00000008
 #define CPU_CHANGE_CORE						0x00000010
+#define CPU_FRONT							0x00000020	// Dreamcast : menu, sauvegarde...
 
 #define COUNTER_INCREMENT_PER_OP			1
 

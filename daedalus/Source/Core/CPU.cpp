@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "stdafx.h"
 
 #include "CPU.h"
+#include "FrontDC.h"
 #ifdef DAEDALUS_DC
 void Dynarec_InvalidateRange( u32 address, u32 length );
 void Dynarec_InvalidateAll();
@@ -198,6 +199,31 @@ SCPUState::SCPUState()
 //*****************************************************************************
 //
 //*****************************************************************************
+#ifdef DAEDALUS_DC
+#include <kos/thread.h>
+static u64 gNextVIUs = 0;
+u32  gFrontLagUs = 0;
+u32  Core_VIPeriodUs()      { return u32( gTvRefreshFrequency * 1000000.0f ); }
+u32  Core_CountsPerSecond() { return u32( f32( VI_INTR_CYCLES ) / gTvRefreshFrequency ); }
+u32  CPU_GetEvents( u32 * out, u32 max )
+{
+	u32 n = 0;
+	for( CPUEvent * e = gpFirstCPUEvent; e && n < max; e = e->pNext, n++ ) { out[ n * 2 ] = e->mCount; out[ n * 2 + 1 ] = e->mEventType; }
+	return n;
+}
+void CPU_SetEvents( const u32 * in, u32 n )
+{
+	while( gpFirstCPUEvent ) { CPUEvent * v = gpFirstCPUEvent; gpFirstCPUEvent = v->pNext; delete v; }
+	CPUEvent ** tail = &gpFirstCPUEvent;
+	for( u32 i = 0; i < n; i++ )
+	{
+		CPUEvent * e = new CPUEvent;
+		e->mCount = in[ i * 2 ]; e->mEventType = ECPUEventType( in[ i * 2 + 1 ] ); e->pNext = NULL;
+		*tail = e; tail = &e->pNext;
+	}
+	R4300SpecialInstruction[ 8 ] = R4300_Special_JR;
+}
+#endif
 static u32 __stdcall CPUThreadFunc();
 #ifdef DAED_AUDIO_THREAD_ENABLED
 static u32 __stdcall AudioThreadFunc();
@@ -913,18 +939,19 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 
 			gVerticalInterrupts++;
 #ifdef DAEDALUS_DC
-			// Limiteur : ne pas depasser 50/60 Hz quand la machine est en avance
+			// Limiteur : ne pas depasser 50/60 Hz quand la machine est en avance.
+			// Le retard sert au saut d'images automatique.
 			{
-				static u64 next = 0;
 				u64 t = timer_us_gettime64();
-				u32 period = u32( gTvRefreshFrequency * 1000000.0f );
-				if( g_bSpeedSync )
-				{
-					if( next > t && next - t < 100000 ) while( timer_us_gettime64() < next ) ;
-					else if( t > next + 100000 || next > t ) next = t;
-				}
-				next += period;
+#ifndef DC_BENCH
+				if( gNextVIUs > t && gNextVIUs - t < 100000 ) { while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = timer_us_gettime64(); } while( timer_us_gettime64() < gNextVIUs ) ; t = gNextVIUs; }
+				else
+#endif
+				if( t > gNextVIUs + 100000 || gNextVIUs > t ) gNextVIUs = t;
+				gFrontLagUs = u32( t - gNextVIUs );
+				gNextVIUs += u32( gTvRefreshFrequency * 1000000.0f );
 			}
+			Front_VBlank();
 #endif
 #ifdef DAEDALUS_DC
 			// Mesure de vitesse : VI/s (60 = pleine vitesse) et images/s
@@ -938,7 +965,11 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					f32 k = 1000.0f / f32( u32( now - stat_t0 ) );
 					gStatVIs = f32( gVerticalInterrupts - stat_vi ) * k;
 					gStatFPS = f32( gRDPFrame - stat_dl ) * k;
-					dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, (unsigned)gCPUState.CurrentPC );
+					extern u32 gStatAudUs;
+#if defined(DC_BENCH) || defined(DC_STAT)
+					dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums AUD=%lums PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, gStatAudUs / 1000, (unsigned)gCPUState.CurrentPC );
+#endif
+					gStatAudUs = 0;
 					gStatGfxUs = gStatWaitUs = 0;
 #if defined(DC_BENCH) || defined(DC_STAT)
 					{ extern void Dynarec_Stats(); Dynarec_Stats(); }
@@ -1608,6 +1639,16 @@ template < bool DynaRec, bool TraceEnabled, bool RunRSP > void CPU_Go()
 			CPU_ClearJob( CPU_CHANGE_CORE );
 			break;
 		}
+#ifdef DAEDALUS_DC
+		else if (gCPUState.StuffToDo & CPU_FRONT)
+		{
+			CPU_ClearJob( CPU_FRONT );
+			Front_Service();	// peut relancer le jeu ou recharger un etat
+			gNextVIUs = 0;
+			CPU_SelectCore();
+			break;
+		}
+#endif
 	}
 }
 

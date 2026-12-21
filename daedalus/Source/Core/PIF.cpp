@@ -88,6 +88,7 @@ area assignment does not change. After Tx/RxData assignment, this flag is reset 
 #include "stdafx.h"
 
 #include "PIF.h"
+#include "FrontDC.h"
 #include "CPU.h"
 #include "Memory.h"
 #include "ROM.h"
@@ -171,6 +172,9 @@ class	IController : public CController
 
 		void			DumpInput() const;
 
+	public:
+		u8 *			Eeprom( u32 * size )	{ *size = mpEepromData ? mEepromSize : 0; return mpEepromData; }
+		u8 *			Mempack()				{ return &mMemPack[0][0]; }
 	private:
 		
 		enum
@@ -297,6 +301,8 @@ bool IController::OnRomOpen( ESaveType save_type )
 	}
 
 	InitMemPack();
+	mContMemPackPresent[ 0 ] = gFrontMempak;
+	if( gFrontMempak ) LoadMempack();
 
 	return true;
 }
@@ -470,48 +476,10 @@ void IController::DumpInput() const
 //*****************************************************************************
 void IController::LoadEeprom()
 {
-	u32 i, j;
-	u32 nToDo;
-	TCHAR szEepromFileName[MAX_PATH+1];
-	FILE * fh;
 	u8 b[2048];
-
-	DAEDALUS_ASSERT( IsEepromPresent(), "Why are we loading EEPROM data when none is present?" );
-
-	Dump_GetSaveDirectory(szEepromFileName, g_ROM.szFileName, ".sav");
-
-	DBGConsole_Msg( 0, DSPrintf( "Loading eeprom from [C%s]", szEepromFileName ) );
-
-	//
-	// Initialise to zeros - this is incase the eeprom file is not found
-	//
-	memset(mpEepromData, 0, mEepromSize);
-
-	fh = fopen(szEepromFileName, "rb");
-	if ( fh )
-	{
-		// Read in chunks of 2KB
-		for (i = 0; i < mEepromSize; )
-		{
-			nToDo = daedalus::Min((u32)(mEepromSize - i), (u32)2048);
-
-			fread(b, nToDo, 1, fh);
-
-			for (j = 0; j < nToDo; j++)
-			{
-				mpEepromData[i+j] = b[j^0x3];
-			}
-
-			i += nToDo;
-		}
-
-		fclose(fh);
-	}
-	else
-	{
-		DBGConsole_Msg( 0, "[RUnable to open eeprom %s", szEepromFileName );
-	}
-
+	memset( mpEepromData, 0, mEepromSize );
+	if( Front_LoadSave( SAVE_EEPROM, b, mEepromSize ) )
+		for( u32 i = 0; i < mEepromSize; i++ ) mpEepromData[ i ^ 3 ] = b[ i ];
 	mEepromDirty = false;
 }
 
@@ -520,39 +488,7 @@ void IController::LoadEeprom()
 //*****************************************************************************
 void IController::SaveEeprom()
 {
-	u32 i, j;
-	u32 nToDo;
-	TCHAR szEepromFileName[MAX_PATH+1];
-	FILE * fh;
-	u8 b[2048];
-
-	DAEDALUS_ASSERT( IsEepromPresent(), "Why are we loading EEPROM data when none is present?" );
-
-	Dump_GetSaveDirectory(szEepromFileName, g_ROM.szFileName, ".sav");
-
-	DBGConsole_Msg( 0, DSPrintf( "Saving eeprom to [C%s]", szEepromFileName ) );
-
-	fh = fopen(szEepromFileName, "wb");
-	if ( fh )
-	{
-		for (i = 0; i < mEepromSize; )
-		{
-			nToDo = daedalus::Min((u32)(mEepromSize - i), (u32)2048);
-
-			for(j = 0; j < nToDo; j++)
-			{
-				b[j] = mpEepromData[(i+j)^0x3];
-			}
-
-			fwrite(b, nToDo, 1, fh);
-
-			i += nToDo;
-		}
-
-		fclose(fh);
-	}
-
-	mEepromDirty = false;
+	mEepromDirty = false;	// ecrit par l'interface (Core_GetSave)
 }
 
 //*****************************************************************************
@@ -560,19 +496,7 @@ void IController::SaveEeprom()
 //*****************************************************************************
 void IController::SaveMempack()
 {
-	TCHAR szMempackFileName[MAX_PATH+1];
-	FILE * fp;
-	
-	Dump_GetSaveDirectory(szMempackFileName, g_ROM.szFileName, ".mpk");
-
-	DBGConsole_Msg( 0, DSPrintf( "Saving mempack to [C%s]", szMempackFileName ) );
-
-	fp = fopen(szMempackFileName, "wb");
-	if (fp != NULL)
-	{
-		fwrite(&mMemPack[0][0], (0x400) * 32, 1, fp);
-		fclose(fp);
-	}
+	// ecrit par l'interface (Core_GetSave)
 }
 
 //*****************************************************************************
@@ -580,19 +504,7 @@ void IController::SaveMempack()
 //*****************************************************************************
 void IController::LoadMempack()
 {
-	TCHAR szMempackFileName[MAX_PATH+1];
-	FILE * fp;
-
-	Dump_GetSaveDirectory(szMempackFileName, g_ROM.szFileName, ".mpk");
-
-	DBGConsole_Msg(0, DSPrintf( "Loading mempack from [C%s]", szMempackFileName ) );
-
-	fp = fopen(szMempackFileName, "rb");
-	if (fp != NULL)
-	{
-		fread(&mMemPack[0][0], (0x400) * 32, 1, fp);
-		fclose(fp);
-	}
+	Front_LoadSave( SAVE_MEMPAK, &mMemPack[0][0], 0x400 * 32 );
 }
 
 //*****************************************************************************
@@ -892,6 +804,7 @@ bool	IController::CommandWriteEeprom(u32 i, u32 iError, u32 ucWrite, u32 ucRead)
 	if ( IsEepromPresent() )
 	{
 		mEepromDirty = true;
+		Front_SaveChanged( SAVE_EEPROM );
 
 		// TODO limit block to mEepromSize / 8
 		if (block*8+ucWrite > mEepromSize)
@@ -1032,6 +945,7 @@ bool	IController::CommandReadMemPack( u32 i, u32 iError, u32 channel, u32 ucWrit
 //*****************************************************************************
 bool	IController::CommandWriteMemPack(u32 i, u32 iError, u32 channel, u32 ucWrite, u32 ucRead)
 {
+	Front_SaveChanged( SAVE_MEMPAK );
 	u32 j;
 	u32 address_crc;
 	u32 address;
@@ -1291,3 +1205,28 @@ void IController::Write16Bits_Swapped(u32 i, u16 val)
 }
 
 
+
+
+//*****************************************************************************
+// Acces aux sauvegardes pour l'interface (octets dans l'ordre N64)
+//*****************************************************************************
+extern BOOL g_bSRAMUsed;
+static IController * Pif() { return static_cast< IController * >( CController::Get() ); }
+u8 * Core_EepromRaw( u32 * size ) { return Pif()->Eeprom( size ); }
+
+u32 Core_SaveSize( int kind )
+{
+	u32 n = 0;
+	if( kind == SAVE_EEPROM ) Pif()->Eeprom( &n );
+	else if( kind == SAVE_SRAM ) n = g_bSRAMUsed ? 32768 : 0;
+	else n = gFrontMempak ? 32768 : 0;
+	return n;
+}
+
+void Core_GetSave( int kind, u8 * out )
+{
+	u32 n = Core_SaveSize( kind ), e;
+	if( kind == SAVE_MEMPAK ) { memcpy( out, Pif()->Mempack(), n ); return; }
+	const u8 * p = kind == SAVE_EEPROM ? Pif()->Eeprom( &e ) : (const u8 *)g_pMemoryBuffers[ MEM_SRAM ];
+	for( u32 i = 0; i < n; i++ ) out[ i ] = p[ i ^ 3 ];
+}

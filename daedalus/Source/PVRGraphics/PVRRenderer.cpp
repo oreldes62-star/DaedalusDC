@@ -1,5 +1,8 @@
 #include <stdlib.h>
 #include <assert.h>
+#include "stdafx.h"
+#include "Core/FrontDC.h"
+#include "Core/CPU.h"
 #include "ultra_gbi.h"
 #include "PVRRenderer.h"
 #include "RDP.h"
@@ -92,7 +95,14 @@ void PVRRenderer::BeginScene()
     extern u32 gStatWaitUs; u64 t0 = timer_us_gettime64();
     pvr_wait_ready();
     gStatWaitUs += u32( timer_us_gettime64() - t0 );
-    pvr_scene_begin();
+	// Menu demande : cette image va dans une texture, elle servira de fond
+	if( gFrontRequest == FRONT_WAIT_PICTURE && gFrontPicture )
+	{
+		pvr_scene_begin_rtt( (pvr_ptr_t)gFrontPicture, 640, 480, 1024 );
+		gFrontPictureOk = true;
+	}
+	else
+		pvr_scene_begin();
 
 	// VertexBuffer für transparente Vertices zurücksetzen
 	m_pVertexBufferPtr = &m_pVertexBuffer[0];
@@ -112,10 +122,12 @@ void PVRRenderer::EndScene()
 	// Liste mit transparenten Polygonen rendern
     pvr_list_begin(PVR_LIST_TR_POLY);
 	sq_cpy((void *)PVR_TA_INPUT, (void *)m_pVertexBuffer, m_pVertexBufferPtr - m_pVertexBuffer);
+	if( gFrontRequest == FRONT_NONE ) Front_Overlay();
     pvr_list_finish();
     
     // Szene abschließen
     pvr_scene_finish();
+	if( gFrontRequest == FRONT_WAIT_PICTURE ) { gFrontRequest = FRONT_READY; CPU_AddJob( CPU_FRONT ); }
 }
 
 void PVRRenderer::Reset()
@@ -428,6 +440,8 @@ void PVRRenderer::InitBlendMode()
 			break;
 	}
 
+	if( !gFrontFilter ) m_dwTexFilter = PVR_FILTER_NEAREST;
+
     //
 	// I can't think why the hand in mario's menu screen is rendered with an opaque rendermode,
 	// and no alpha threshold. We set the alpha reference to 1 to ensure that the transparent pixels
@@ -695,7 +709,7 @@ void PVRRenderer::RecompileHeader()
         list = PVR_LIST_TR_POLY;
 
     // Zwischen Polygonheader mit Textur und Polygonheader ohne Textur unterscheiden
-    if( mUseTexture )
+    if( mUseTexture && m_lpsTexture->GetTexture()->GetData() )
         pvr_poly_cxt_txr(&cxt, list, PVR_TXRFMT_ARGB4444, m_lpsTexture->GetWidth(), m_lpsTexture->GetHeight(), m_lpsTexture->GetTexture()->GetData(), m_dwTexFilter);
     else
 		pvr_poly_cxt_col(&cxt, list);

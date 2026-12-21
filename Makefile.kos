@@ -4,6 +4,7 @@ C := daedcommon/Source
 SRCS := $(addprefix $S/,dcmain.cpp ConfigOptions.cpp StdAfx.cpp \
  Debug/DBGConsoleDC.cpp Debug/DaedalusAssertDC.cpp Debug/Dump.cpp \
  Core/CPU.cpp Core/DMA.cpp Core/Interrupts.cpp Core/Memory.cpp Core/PIF.cpp Core/R4300.cpp Core/R4300_Regs.cpp Core/Registers.cpp \
+ Core/AudioDC.cpp Core/StateDC.cpp \
  Core/ROM.cpp Core/RomSettings.cpp Core/ROMBuffer.cpp Core/RSP.cpp Core/RSP_HLE.cpp \
  Interface/RomDB.cpp Input/InputManagerDC.cpp \
  Utility/Profiler.cpp Utility/ROMFile.cpp Utility/ROMFileCache.cpp Utility/ROMFileCompressed.cpp Utility/ROMFileUncompressed.cpp Utility/IniFile.cpp \
@@ -11,14 +12,31 @@ SRCS := $(addprefix $S/,dcmain.cpp ConfigOptions.cpp StdAfx.cpp \
  PVRGraphics/ConvertImage16.cpp PVRGraphics/Texture.cpp PVRGraphics/NativeTexture.cpp PVRGraphics/TextureCache.cpp PVRGraphics/PVRRenderer.cpp \
  PVRGraphics/DaedalusGraphics.cpp PVRGraphics/RDP.cpp PVRGraphics/DLParser.cpp) \
  $(addprefix $C/,daedalus_crc32.cpp DaedHash.cpp DaedIODC.cpp DaedStream.cpp DaedThreadDC.cpp DaedTimingDC.cpp DSPrintf.cpp)
+HLE := $(wildcard $S/HLEAudio/*.cpp)
+FRONT := $(wildcard frontend/*.cpp)
+SRCS += $(HLE) $(FRONT)
 B ?= build
 OPT ?= -O2
 DEFS := -DDAEDALUS_DC -DDAEDALUS_RELEASE_BUILD -DNDEBUG $(XDEFS)
 FLAGS := $(KOS_CFLAGS) $(OPT) $(DEFS) -fno-strict-aliasing -fwrapv -fpermissive -w -std=gnu++17 -fno-exceptions -fno-rtti -I$S -Idaedcommon/Include -Idaedcommon
-OBJS := $(patsubst %.cpp,$B/%.o,$(SRCS))
+OBJS := $(patsubst %.cpp,$B/%.o,$(SRCS)) $B/frontend/utils.o $B/romdisk.o
+LIBS := -lparallax -lkmg -lvorbis -logg -lz -lm -lkosfat -lkosutils
+# libparallax, libkmg, libvorbis, libogg, zlib : kos-ports, ou LIBDIR/INCDIR
+FLAGS += $(EXTRA)
 $B/DaedalusDC.elf: $(OBJS)
-	kos-c++ -o $@ $(OBJS) $(LIBS)
+	kos-c++ -o $@ $(OBJS) $(LDEXTRA) $(LIBS)
 	$(KOS_SIZE) $@
+$B/$S/HLEAudio/%.o: FLAGS += -I$S/HLEAudio/compat
+$B/$S/Core/StateDC.o: FLAGS += -I$S/HLEAudio/compat
+$B/frontend/%.o: FLAGS += -Ifrontend
+$B/frontend/utils.o: frontend/utils.c
+	@mkdir -p $(dir $@)
+	kos-cc $(KOS_CFLAGS) -O2 -w $(EXTRA) -Ifrontend -c $< -o $@
+$B/romdisk.o: $(wildcard frontend/romdisk/fonts/*)
+	$(KOS_GENROMFS) -f $B/romdisk.img -d frontend/romdisk -v > /dev/null
+	$(KOS_BASE)/utils/bin2c/bin2c $B/romdisk.img $B/romdisk_tmp.c romdisk
+	kos-cc $(KOS_CFLAGS) -o $B/romdisk_tmp.o -c $B/romdisk_tmp.c
+	$(KOS_CC) -o $@ -r $B/romdisk_tmp.o $(KOS_LIB_PATHS) -Wl,--whole-archive -lromdiskbase -nostdlib
 $B/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	kos-c++ $(FLAGS) -MMD -MP -c $< -o $@

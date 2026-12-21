@@ -18,6 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "stdafx.h"
+#include "Core/FrontDC.h"
 
 #include "DLParser.h"
 #include "PVRRenderer.h"
@@ -1524,6 +1525,9 @@ static void	DLParser_ProcessDList()
 //*****************************************************************************
 void DLParser_Process()
 {
+	// Saut d'image : la liste est declaree finie sans etre dessinee
+	if( gFrontRequest == FRONT_NONE && Front_SkipFrame() ) { FinishRDPJob(); return; }
+
 	DAEDALUS_PROFILE( "DLParser_Process" );
 
 	DList dl;

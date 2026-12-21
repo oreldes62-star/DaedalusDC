@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // Various stuff to map an address onto the correct memory region
 
 #include "stdafx.h"
+#include "FrontDC.h"
 
 #include "DMA.h"
 #include "Memory.h"
@@ -464,6 +465,7 @@ void DMA_PI_CopyFromRDRAM()
 		u8 *	p_dst( (u8 *)g_pMemoryBuffers[MEM_SRAM] );
 		u32		dst_size( MemoryRegionSizes[MEM_SRAM] );
 		cart_address -= PI_DOM2_ADDR1;
+		Front_SaveChanged( SAVE_SRAM );
 
 		if (!g_bSRAMUsed)
 		{
@@ -488,6 +490,7 @@ void DMA_PI_CopyFromRDRAM()
 		u8 *	p_dst( (u8 *)g_pMemoryBuffers[MEM_SRAM] );
 		u32		dst_size( MemoryRegionSizes[MEM_SRAM] );
 		cart_address -= PI_DOM2_ADDR2;
+		Front_SaveChanged( SAVE_SRAM );
 
 		if (!g_bSRAMUsed)
 		{

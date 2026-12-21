@@ -56,7 +56,7 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 	FC_LOADSTATE();
 
 #ifndef DC_NO_JIT
-	bool jit = ( SH4::sBuf || SH4::Init() ) && R4300SpecialInstruction[ 8 ] == R4300_Special_JR;
+	bool jit = gFrontDynarec && ( SH4::sBuf || SH4::Init() ) && R4300SpecialInstruction[ 8 ] == R4300_Special_JR;
 	bool try_jit = jit;
 	u32 * link; u32 flushes, code;
 #endif
@@ -74,7 +74,11 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 				if( code == 1 ) break;
 				// Liaison directe du bloc precedent (sauf si le cache vient d'etre vide)
 				if( link && flushes == SH4::sFlushes ) *link = code;
+#ifdef DC_STAT
+				{ extern u32 gJitUs, gJitOps; s32 c0 = count; u64 t0 = timer_ns_gettime64(); SH4::sEnter( code, count ); gJitUs += u32( timer_ns_gettime64() - t0 ) / 10; gJitOps += c0 - SH4::sRet.count; }
+#else
 				SH4::sEnter( code, count );
+#endif
 				if( SH4::sRet.kind == SH4::K_LINK ) SH4::sLinks++; else if( SH4::sRet.kind == SH4::K_MISS ) SH4::sMiss++;
 				count = SH4::sRet.count; pc = SH4::sRet.pc;
 				if( gCPUState.StuffToDo ) { FC_SYNC(); CPU_SetPC( pc ); if( count <= 0 ) CPU_HANDLE_COUNT_INTERRUPT(); return; }

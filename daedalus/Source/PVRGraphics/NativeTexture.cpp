@@ -56,6 +56,7 @@ CNativeTexture *	CNativeTexture::Create( u32 width, u32 height )
 //*****************************************************************************
 CNativeTexture::CNativeTexture( u32 w, u32 h ) : mWidth( w ), mHeight( h )
 {
+	mpData = NULL;
 	u32 * pdata( (u32*)pvr_mem_malloc(mWidth * mHeight * sizeof(u16)));
 	if(pdata != NULL)
 		mpData = pdata;
@@ -67,7 +68,7 @@ CNativeTexture::CNativeTexture( u32 w, u32 h ) : mWidth( w ), mHeight( h )
 //*****************************************************************************
 CNativeTexture::~CNativeTexture()
 {
-    pvr_mem_free( mpData );
+    if( mpData ) pvr_mem_free( mpData );
 }
 
 //*****************************************************************************
@@ -82,7 +83,7 @@ void	CNativeTexture::InstallTexture()
 //*****************************************************************************
 void	CNativeTexture::SetData( void * p_data, u32 w, u32 h )
 {
-    pvr_txr_load_ex(p_data, mpData, w, h, PVR_TXRLOAD_16BPP);
+    if( mpData ) pvr_txr_load_ex(p_data, mpData, w, h, PVR_TXRLOAD_16BPP);
 }
 
 //*****************************************************************************
@@ -90,5 +91,5 @@ void	CNativeTexture::SetData( void * p_data, u32 w, u32 h )
 //*****************************************************************************
 void	CNativeTexture::SetDataForceColour( void * p_data, u32 w, u32 h, u32 mask, u32 colour )
 {
-    pvr_txr_load_ex(p_data, mpData, w, h, PVR_TXRLOAD_16BPP);
+    if( mpData ) pvr_txr_load_ex(p_data, mpData, w, h, PVR_TXRLOAD_16BPP);
 }

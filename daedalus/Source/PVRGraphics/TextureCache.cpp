@@ -167,6 +167,7 @@ public:
 			void			PurgeOldTextures();
 			u32				CountOldTextures() const;
 			void			DropTextures();
+			void			FreeTextures();
 
 			void			SetDumpTextures( bool dump_textures )	{ mDumpTextures = dump_textures; }
 			bool			GetDumpTextures( ) const				{ return mDumpTextures; }
@@ -368,6 +369,18 @@ void ITextureCache::DropTextures()
 	
 	Unlock();
 	
+}
+
+// Rend toute la memoire video
+void ITextureCache::FreeTextures()
+{
+	DropTextures();
+	while (mpFirstUsedSurface)
+	{
+		TextureEntry * pVictim = mpFirstUsedSurface;
+		mpFirstUsedSurface = pVictim->pNext;
+		delete pVictim;
+	}
 }
 
 //*************************************************************************************
@@ -794,4 +807,9 @@ void ITextureCache::DecompressTexture(TextureEntry * p_entry)
 			//bWarningEmitted = TRUE;
 		}
 	}
+}
+
+void Core_FreeTextures()
+{
+	if( CTextureCache::IsAvailable() ) CTextureCache::Get()->FreeTextures();
 }

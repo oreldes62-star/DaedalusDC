@@ -81,6 +81,7 @@ class CTextureCache : public CCritSect, public CSingleton< CTextureCache >
 		virtual ~CTextureCache() {};
 
 		virtual void PurgeOldTextures() = 0;
+		virtual void FreeTextures() = 0;
 		virtual void DropTextures() = 0;
 
 		virtual void SetDumpTextures( bool dump_textures ) = 0;
