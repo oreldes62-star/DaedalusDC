@@ -364,11 +364,11 @@ void ROM_ReBoot()
 
 	if ( g_ROM.nTvType == OS_TV_NTSC )
 	{
-		CPU_SetTvFrequency( 50.0f );
+		CPU_SetTvFrequency( 60.0f );
 	}
 	else
 	{
-		CPU_SetTvFrequency( 60.0f );
+		CPU_SetTvFrequency( 50.0f );
 	}
 
 	if ( ROM_LoadPIF( g_ROM.nTvType ) )

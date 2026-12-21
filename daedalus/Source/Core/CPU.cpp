@@ -1511,6 +1511,10 @@ void CPU_Step()
 // Keep executing instructions until there are other tasks to do (i.e. gCPUState.StuffToDo is set)
 // Process these tasks and loop
 //*****************************************************************************
+#ifdef DAEDALUS_DC
+#include "CPU_FastDC.inl"
+#endif
+
 template < bool DynaRec, bool TraceEnabled, bool RunRSP > void CPU_Go()
 {
 	DAEDALUS_PROFILE( __FUNCTION__ );
@@ -1521,7 +1525,14 @@ template < bool DynaRec, bool TraceEnabled, bool RunRSP > void CPU_Go()
 		// Keep executing ops as long as there's nothing to do
 		//
 		while (gCPUState.StuffToDo == 0)
-		{	
+		{
+#if defined(DAEDALUS_DC) && !defined(DC_OLD_CORE)
+			if ( !RunRSP )
+			{
+				CPU_FastRunDC();
+				continue;
+			}
+#endif	
 			if ( RunRSP )
 			{
 				RSP_Step();						// At this point we know that the RSP is running. RSPStep() asserts that it is not halted
