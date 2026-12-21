@@ -125,6 +125,17 @@ bool IInputManager::GetState( OSContPad pPad[4] )
 		iCont++;
 	MAPLE_FOREACH_END()
 
+#ifdef DC_AUTO
+	{
+		// Pilote automatique pour les tests : { VI de debut, VI de fin, boutons, x, y }
+		static const struct { u32 a, b; u16 btn; s8 x, y; } script[] = {
+#include "/tmp/auto.inc"
+		};
+		u32 vi = CPU_GetVerticalInterruptCount();
+		for( u32 i = 0; i < sizeof( script ) / sizeof( script[0] ); i++ )
+			if( vi >= script[i].a && vi < script[i].b ) { pPad[0].button = script[i].btn; pPad[0].stick_x = script[i].x; pPad[0].stick_y = script[i].y; }
+	}
+#endif
 	return true;
 }
 

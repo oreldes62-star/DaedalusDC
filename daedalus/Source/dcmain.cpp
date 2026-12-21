@@ -145,6 +145,8 @@ int main()
 		{
 			pvr_init( &params );
 			pvr_set_bg_color( 0.0f, 0.0f, 0.0f );
+			// Plan de fond par defaut a 0.0001 : il cachait tout objet lointain (w > 10000)
+			pvr_set_zclip( 0.0000001f );
 			CPU_Run();
 			pvr_shutdown();
 			vid_set_mode( DM_640x480, PM_RGB565 );

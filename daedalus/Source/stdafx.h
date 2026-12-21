@@ -99,7 +99,7 @@ typedef unsigned int DWORD;
 typedef char CHAR;
 
 typedef unsigned char BYTE;
-typedef short WORD;
+typedef unsigned short WORD;
 typedef int* HWND;
 typedef int* HINSTANCE;
 typedef int* HANDLE;

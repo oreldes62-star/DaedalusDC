@@ -1068,7 +1068,7 @@ inline void PVRRenderer::InitTLitVertex(N64VERTEX & v, u32 dwV)
 
 	// Bias points by normal
 	if (IsZModeDecal())
-        v.rhw += 0.00001f;
+        v.rhw *= 1.002f;
 }
 
 inline void PVRRenderer::InitLitVertex(N64VERTEX & v, u32 dwV)
@@ -1239,8 +1239,20 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 
     // Falls AlphaBlending aktiviert ist, müssen die Vertices zwischengespeichert werden
     if(m_bAlphaBlendEnable || m_bAlphaTestEnable)
+	{
+#ifdef DC_DUMPVI
+	extern u32 CPU_GetVerticalInterruptCount();
+	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 )
+		dbgio_printf( "TRI TR n=%lu cmb=%d tex=%d z=%d b=%d t=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", count, mCombine, mUseTexture, m_bZBuffer, m_bAlphaBlendEnable, m_bAlphaTestEnable, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
+#endif
         return StoreTris(v, count);
+	}
         
+#ifdef DC_DUMPVI
+	extern u32 CPU_GetVerticalInterruptCount();
+	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 )
+		dbgio_printf( "TRI OP n=%lu cmb=%d tex=%d z=%d cyc=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx cull=%d%d\n", count, mCombine, mUseTexture, m_bZBuffer, (int)gRDPOtherMode.cycle_type, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1, m_bCullFront, m_bCullBack ); }
+#endif
     // Polygon-Header festlegen
     pvr_prim( &hdr, sizeof(hdr) );
 

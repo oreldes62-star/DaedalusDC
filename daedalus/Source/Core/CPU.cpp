@@ -938,7 +938,7 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					f32 k = 1000.0f / f32( u32( now - stat_t0 ) );
 					gStatVIs = f32( gVerticalInterrupts - stat_vi ) * k;
 					gStatFPS = f32( gRDPFrame - stat_dl ) * k;
-					dbgio_printf( "[STAT] VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums PC=%08x\n", gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, (unsigned)gCPUState.CurrentPC );
+					dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, (unsigned)gCPUState.CurrentPC );
 					gStatGfxUs = gStatWaitUs = 0;
 #if defined(DC_BENCH) || defined(DC_STAT)
 					{ extern void Dynarec_Stats(); Dynarec_Stats(); }

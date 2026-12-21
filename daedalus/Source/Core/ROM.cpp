@@ -507,6 +507,10 @@ bool ROM_LoadFile(const char * filename, const RomID & rom_id, const RomSettings
 	//
 	g_bApplyPatches		= g_ROM.settings.PatchesEnabled;
 	gCheckTextureHashFrequency = ROM_GetTexureHashFrequencyAsFrames( g_ROM.settings.CheckTextureHashFrequency );
+#ifdef DAEDALUS_DC
+	// Sans controle, une texture remplacee a la meme adresse resterait affichee
+	if( gCheckTextureHashFrequency == 0 ) gCheckTextureHashFrequency = 16;
+#endif
 	g_bSpeedSync		= g_ROM.settings.SpeedSyncEnabled;
 	g_bUseDynarec		= g_ROM.settings.DynarecEnabled;
 

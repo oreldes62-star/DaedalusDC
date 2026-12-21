@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //  to previously used textures
 
 #include "stdafx.h"
+#include <kos/dbgio.h>
 
 //#include "memory.h"
 #include "TextureCache.h"
@@ -485,6 +486,9 @@ void ITextureCache::RemoveTextureEntry(TextureEntry * p_entry)
 	
 	// See if it is already in the hash table
 	const TextureInfo &	texture_info( p_entry->GetTextureInfo() );
+#ifdef DC_DUMPVI
+	dbgio_printf( "TEX fmt=%d siz=%d %lux%lu pitch=%lu adr=%06lx sw=%d w0=%08lx %08lx\n", (int)texture_info.GetFormat(), (int)texture_info.GetSize(), (u32)texture_info.Width, (u32)texture_info.Height, (u32)texture_info.Pitch, (u32)texture_info.Address, (int)texture_info.IsSwapped(), *(u32*)( g_pu8RamBase + texture_info.Address ), *(u32*)( g_pu8RamBase + texture_info.Address + 1000 ) );
+#endif
 
 	u32 hash_index( GetHashIndex( p_entry->GetHashCode() ) );
 	
@@ -639,7 +643,7 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 	{
 		// See if we need to update this texture.
 		if (gRDPFrame == p_entry->FrameLastUsed ||
-			gRDPFrame < p_entry->FrameLastUpdated + gCheckTextureHashFrequency)
+			( gRDPFrame < p_entry->FrameLastUpdated + gCheckTextureHashFrequency && pti->Width * pti->Height > 256 ) )
 		{
 			p_entry->NumUses++;
 			p_entry->FrameLastUsed = gRDPFrame;
