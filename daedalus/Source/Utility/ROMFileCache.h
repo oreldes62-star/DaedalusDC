@@ -48,7 +48,13 @@ class ROMFileCache
 	private:
 		ROMFile *			mpROMFile;
 
-		u8 *				mpStorage;			// Underlying storage. This is carved up between different chunks
+		enum { SEG_CHUNKS = 16, MAX_SEGS = 256 };
+		u8 *				mpSeg[ MAX_SEGS ];	// memoire du cache, par tranches de SEG_CHUNKS blocs
+		u32					mNumSeg, mAliveSeg;
+		u8 *				ChunkPtr( u32 idx ) const;
+	public:
+		bool				ReleaseSegment();	// rend 512 Ko (manque de memoire)
+	private:
 		SChunkInfo *		mpChunkInfo;		// Info about which region a chunk is allocated to
 
 		u32					mChunkMapEntries;	// i.e. Number of chunks in the rom

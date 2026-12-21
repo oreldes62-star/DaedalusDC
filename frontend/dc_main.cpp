@@ -1990,7 +1990,7 @@ void InitTheme()
 static pvr_init_params_t pvr_params =
 {
 	{ PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_0 },
-	512 * 1024, 0, 0, 0, 3
+	512 * 1024, 0, 0, 1, 3	/* liste transparente dans l'ordre d'envoi, comme la N64 */
 };
 
 static bool dir_exists(const char* dir)

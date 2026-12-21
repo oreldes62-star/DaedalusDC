@@ -955,6 +955,9 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 				gNextVIUs += u32( gTvRefreshFrequency * 1000000.0f );
 			}
 			Front_VBlank();
+#ifdef DC_FREEZE
+			if( gVerticalInterrupts == DC_FREEZE ) { dbgio_printf( "[GEL] vi=%lu\n", gVerticalInterrupts ); for( ;; ) thd_sleep( 1000 ); }
+#endif
 #endif
 #ifdef DAEDALUS_DC
 			// Mesure de vitesse : VI/s (60 = pleine vitesse) et images/s

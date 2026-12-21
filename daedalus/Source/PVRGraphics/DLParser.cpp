@@ -18,6 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "stdafx.h"
+#include <kos/dbgio.h>
 #include "Core/FrontDC.h"
 
 #include "DLParser.h"
@@ -1418,6 +1419,9 @@ static void	DLParser_InitMicrocode( const OSTask * pTask )
 
 		u32 ucode;
 		ucode = DLParser_IdentifyUcodeFromCrc( crc_size, crc_800 );
+#ifdef DC_STAT
+		printf( "[DL] microcode \"%s\" -> %ld\n", str, (long)ucode );
+#endif
 		if ( ucode == u32(~0) )
 		{
 			CHAR message[300];
@@ -1490,6 +1494,9 @@ static void	DLParser_ProcessDList()
 					gpProfileItemHandles[ command.cmd ] = new SProfileItemHandle( CProfiler::Get()->AddItem( gInstructionName[ command.cmd ] ) );
 				}
 				CAutoProfile		_auto_profile( *gpProfileItemHandles[ command.cmd ] );
+#endif
+#ifdef DC_DUMPVI
+				{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 ) dbgio_printf( "CMD %08lx %08lx\n", command.cmd0, command.cmd1 ); }
 #endif
 				gInstructionLookup[ command.cmd ]( command );
 			}
@@ -1873,6 +1880,11 @@ inline void RDP_NOIMPL( LPCTSTR op, u32 cmd0, u32 cmd1 )
 void DLParser_Nothing( MicroCodeCommand command )
 {
 	DBGConsole_Msg( 0, "~~RDP Command %08x Does not exist...", command.cmd0 );
+#ifdef DC_STAT
+	{ static u32 seen[8]; static u32 n = 0; u32 op = command.cmd0 >> 24; bool f = false;
+	  for( u32 i = 0; i < n; i++ ) f |= seen[i] == op;
+	  if( !f && n < 8 ) { seen[n++] = op; printf( "[DL] commande inconnue %02lx (%08lx %08lx)\n", op, command.cmd0, command.cmd1 ); } }
+#endif
 	DL_PF("~~RDP Command Does not exist...");
 
 	// Terminate!

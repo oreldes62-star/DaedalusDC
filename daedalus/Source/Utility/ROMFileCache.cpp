@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "stdafx.h"
 #include <malloc.h>
+#include <new>
 #include "ROMFileCache.h"
 
 #include "ROMFile.h"
@@ -38,6 +39,12 @@ namespace
 }
 
 u32 gRomChunkReads = 0;
+static ROMFileCache * sInstance = NULL;
+static void NewHandler()
+{
+	// Plus de memoire : le cache de la ROM rend une tranche
+	if( !sInstance || !sInstance->ReleaseSegment() ) std::set_new_handler( NULL );
+}
 
 struct SChunkInfo
 {
@@ -62,7 +69,8 @@ struct SChunkInfo
 //*****************************************************************************
 ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 :	mpROMFile( p_rom_file )
-,	mpStorage( NULL )
+,	mNumSeg( 0 )
+,	mAliveSeg( 0 )
 ,	mpChunkInfo( NULL )
 ,	mChunkMapEntries( 0 )
 ,	mpChunkMap( NULL )
@@ -71,20 +79,24 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 	u32		rom_size( p_rom_file->GetRomSize() );
 	u32		rom_chunks( daedalus::AlignPow2( rom_size, CHUNK_SIZE ) / CHUNK_SIZE );
 
-	// Le plus de blocs possible, en gardant RESERVE octets libres
-	u32		want( rom_chunks > 4000 ? 4000 : rom_chunks );
-	for( ; want > MIN_CHUNKS; want -= want > MIN_CHUNKS + 16 ? 16 : want - MIN_CHUNKS )
+	// Le plus de blocs possible, par tranches de 512 Ko, en gardant RESERVE octets libres
+	u32		want( rom_chunks > MAX_SEGS * SEG_CHUNKS ? MAX_SEGS * SEG_CHUNKS : rom_chunks );
+	while( mNumSeg * SEG_CHUNKS < want )
 	{
-		mpStorage = (u8 *)memalign( 32, want * CHUNK_SIZE );
-		if( mpStorage )
-		{
-			void * test = malloc( RESERVE );
-			if( test ) { free( test ); break; }
-			free( mpStorage ); mpStorage = NULL;
-		}
+		u8 * p = (u8 *)memalign( 32, SEG_CHUNKS * CHUNK_SIZE );
+		if( !p ) break;
+		mpSeg[ mNumSeg++ ] = p;
 	}
-	if( !mpStorage ) { want = MIN_CHUNKS; mpStorage = (u8 *)memalign( 32, want * CHUNK_SIZE ); }
-	mCacheSize = want;
+	while( mNumSeg > MIN_CHUNKS / SEG_CHUNKS )
+	{
+		void * test = malloc( RESERVE );
+		if( test ) { free( test ); break; }
+		free( mpSeg[ --mNumSeg ] );
+	}
+	mAliveSeg = mNumSeg;
+	mCacheSize = mNumSeg * SEG_CHUNKS;
+	sInstance = this;
+	std::set_new_handler( NewHandler );
 	mpChunkInfo = new SChunkInfo[ mCacheSize ];
 
 	mChunkMapEntries = rom_chunks;
@@ -111,7 +123,12 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 			u32 n = rom_chunks - i < 8 ? rom_chunks - i : 8;
 			u32 len = n * CHUNK_SIZE;
 			if( i * CHUNK_SIZE + len > rom_size ) len = rom_size - i * CHUNK_SIZE;
-			mpROMFile->ReadChunk( i * CHUNK_SIZE, mpStorage + i * CHUNK_SIZE, len );
+			for( u32 k = 0; k < n; k++ )
+			{
+				u32 l = len > k * CHUNK_SIZE ? len - k * CHUNK_SIZE : 0;
+				if( l > CHUNK_SIZE ) l = CHUNK_SIZE;
+				if( l ) mpROMFile->ReadChunk( ( i + k ) * CHUNK_SIZE, ChunkPtr( i + k ), l );
+			}
 			for( u32 k = 0; k < n; k++ )
 			{
 				mpChunkInfo[ i + k ].StartOffset = ( i + k ) * CHUNK_SIZE;
@@ -131,7 +148,8 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 ROMFileCache::~ROMFileCache()
 {
 	delete mpROMFile;
-	free( mpStorage );
+	for( u32 i = 0; i < mNumSeg; i++ ) free( mpSeg[ i ] );
+	if( sInstance == this ) { sInstance = NULL; std::set_new_handler( NULL ); }
 	delete [] mpChunkInfo;
 	delete [] mpChunkMap;
 }
@@ -225,10 +243,10 @@ ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
 		if( sTemp && count > 1 )
 		{
 			mpROMFile->ReadChunk( chunk_map_idx * CHUNK_SIZE, sTemp, count * CHUNK_SIZE );
-			for( u32 c = 0; c < count; c++ ) memcpy( mpStorage + slots[ c ] * CHUNK_SIZE, sTemp + c * CHUNK_SIZE, CHUNK_SIZE );
+			for( u32 c = 0; c < count; c++ ) memcpy( ChunkPtr( slots[ c ] ), sTemp + c * CHUNK_SIZE, CHUNK_SIZE );
 		}
 		else
-			mpROMFile->ReadChunk( chunk_map_idx * CHUNK_SIZE, mpStorage + slots[ 0 ] * CHUNK_SIZE, CHUNK_SIZE );
+			mpROMFile->ReadChunk( chunk_map_idx * CHUNK_SIZE, ChunkPtr( slots[ 0 ] ), CHUNK_SIZE );
 		gRomChunkReads += count;
 		idx = slots[ 0 ];
 	}
@@ -256,7 +274,7 @@ bool	ROMFileCache::GetChunk( u32 rom_offset, u8 ** p_p_chunk_base, u32 * p_chunk
 
 		u32		storage_offset( idx * CHUNK_SIZE );
 
-		*p_p_chunk_base = mpStorage + storage_offset;
+		*p_p_chunk_base = ChunkPtr( idx );
 		*p_chunk_offset = chunk_info.StartOffset;
 		*p_chunk_size = CHUNK_SIZE;					// XXXX if last chunk, adjust this?
 
@@ -270,3 +288,30 @@ bool	ROMFileCache::GetChunk( u32 rom_offset, u8 ** p_p_chunk_base, u32 * p_chunk
 	}
 }
 
+
+u8 * ROMFileCache::ChunkPtr( u32 idx ) const
+{
+	return mpSeg[ idx / SEG_CHUNKS ] + ( idx % SEG_CHUNKS ) * CHUNK_SIZE;
+}
+
+bool ROMFileCache::ReleaseSegment()
+{
+	if( mAliveSeg <= MIN_CHUNKS / SEG_CHUNKS ) return false;
+	u32 seg = mNumSeg;
+	while( seg > 0 && !mpSeg[ seg - 1 ] ) seg--;
+	if( !seg ) return false;
+	seg--;
+	for( u32 i = seg * SEG_CHUNKS; i < ( seg + 1 ) * SEG_CHUNKS; i++ )
+	{
+		if( mpChunkInfo[ i ].InUse() ) PurgeChunk( (CacheIdx)i );
+		mpChunkInfo[ i ].StartOffset = INVALID_ADDRESS;
+		mpChunkInfo[ i ].LastUseIdx = ~0u;		// jamais choisi
+	}
+	free( mpSeg[ seg ] );
+	mpSeg[ seg ] = NULL;
+	mAliveSeg--;
+#ifdef DC_STAT
+	printf( "[ROMCACHE] memoire rendue : %lu tranches restent\n", mAliveSeg );
+#endif
+	return true;
+}

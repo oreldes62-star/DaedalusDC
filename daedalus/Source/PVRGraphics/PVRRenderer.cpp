@@ -89,8 +89,12 @@ template<> bool CSingleton< PVRRenderer >::Create()
 //*****************************************************************************
 //
 //*****************************************************************************
+static u32 sRectOrder = 0, sTris3D = 0;
+static bool sPreLayer = false;	// sans Z-buffer, avant toute 3D : derriere, dans l'ordre
+
 void PVRRenderer::BeginScene()
 {
+	sRectOrder = 0; sTris3D = 0;
     // Szene beginnen
     extern u32 gStatWaitUs; u64 t0 = timer_us_gettime64();
     pvr_wait_ready();
@@ -741,6 +745,12 @@ void PVRRenderer::RecompileHeader()
         if(!gRDPOtherMode.z_upd)
             cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
 	}
+	else if( sPreLayer )
+	{
+		// Derriere tout ce qui suit, mais dans l'ordre entre eux (voir FlushN64Tris)
+		cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
+		cxt.depth.write = list == PVR_LIST_OP_POLY ? PVR_DEPTHWRITE_ENABLE : PVR_DEPTHWRITE_DISABLE;
+	}
 	else
 	{
         // ZBuffer vollständig deaktivieren
@@ -787,6 +797,9 @@ bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVe
 	// Um ein texturiertes Rechteck zu zeichnen, muss m_bTextureEnable true sein
 	BOOL bTextureEnable = m_bTextureEnable;
 	SetTextureEnable(TRUE);
+#ifdef DC_EXP
+	m_bAlphaTestEnable = false; m_bAlphaBlendEnable = false;
+#endif
 
 	//
 	// In Fill/Copy mode the coordinates are inclusive (i.e. add 1.0f to the w/h)
@@ -801,6 +814,13 @@ bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVe
 		case CYCLE_2CYCLE:											break;
 	}
 
+#ifdef DC_DUMPVI
+	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 && m_lpsTexture ) {
+		const u16 * t = (const u16 *)m_lpsTexture->GetTexture()->GetData(); u32 a0 = 0, a15 = 0;
+		if( t ) for( int i = 0; i < 256; i++ ) { u32 a = t[i] >> 12; if( a == 0 ) a0++; if( a == 15 ) a15++; }
+		dbgio_printf( "RECT xy %d,%d-%d,%d uv %d,%d-%d,%d /1000 tex %lux%lu (tile %dx%d) data=%p alpha0=%lu alpha15=%lu t0=%04x %04x\n", (int)xy0.x, (int)xy0.y, (int)xy1.x, (int)xy1.y,
+			(int)(tex_uv0.x*1000), (int)(tex_uv0.y*1000), (int)(tex_uv1.x*1000), (int)(tex_uv1.y*1000), m_lpsTexture->GetWidth(), m_lpsTexture->GetHeight(), (int)m_fTileWidth, (int)m_fTileHeight, t, a0, a15, t ? t[0] : 0, t ? t[100] : 0 ); } }
+#endif
 	// Erstes Dreieck erstellen
     InitRectVertex(m_ucRectBuffer[0], xy0.x,          xy0.y,          tex_uv0.x, tex_uv0.y);
     InitRectVertex(m_ucRectBuffer[1], xy0.x,          xy1.y + edge.y, tex_uv0.x, tex_uv1.y);
@@ -812,7 +832,10 @@ bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVe
     InitRectVertex(m_ucRectBuffer[5], xy1.x + edge.x, xy1.y + edge.y, tex_uv1.x, tex_uv1.y);
 
     // Rechteck rendern
+    // Les rectangles 2D ne sont jamais elimines (le mode de la 3D s'appliquait aussi)
+	{ BOOL cf = m_bCullFront, cb = m_bCullBack; m_bCullFront = m_bCullBack = FALSE;
     FlushN64Tris(m_ucRectBuffer, 6);
+	  m_bCullFront = cf; m_bCullBack = cb; }
 
     // Restore state
 	ZBufferEnable( bZEnabled );
@@ -870,7 +893,10 @@ bool PVRRenderer::TexRectFlip( const tVector2 & xy0, const tVector2 & xy1, const
     InitRectVertex(m_ucRectBuffer[5], xy1.x + edge.x, xy1.y + edge.y, tex_uv1.x, tex_uv1.y);
 
     // Rechteck rendern
+    // Les rectangles 2D ne sont jamais elimines (le mode de la 3D s'appliquait aussi)
+	{ BOOL cf = m_bCullFront, cb = m_bCullBack; m_bCullFront = m_bCullBack = FALSE;
     FlushN64Tris(m_ucRectBuffer, 6);
+	  m_bCullFront = cf; m_bCullBack = cb; }
     
     // Restore state
 	ZBufferEnable( bZEnabled );
@@ -906,7 +932,10 @@ bool PVRRenderer::FillRect( const tVector2 & xy0, const tVector2 & xy1, u32 colo
     InitRectVertex(m_ucRectBuffer[5], xy1.x, xy1.y, 0.0f, 0.0f, color);
 
     // Rechteck rendern
+    // Les rectangles 2D ne sont jamais elimines (le mode de la 3D s'appliquait aussi)
+	{ BOOL cf = m_bCullFront, cb = m_bCullBack; m_bCullFront = m_bCullBack = FALSE;
     FlushN64Tris(m_ucRectBuffer, 6);
+	  m_bCullFront = cf; m_bCullBack = cb; }
 
 	// Restore state
 	ZBufferEnable( bZEnabled );
@@ -919,6 +948,8 @@ inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu
     // Vertex mit Daten füllen
     v.pos.x = x * m_fScreenMultX;
     v.pos.y = y * m_fScreenMultY;
+    // Profondeur selon l'ordre de dessin : avant toute 3D (fonds), au fond ;
+    // apres (interface, textes), devant. Croissante dans chaque cas.
     v.pos.z = 1.0f;
     v.rhw   = 1.0f;
     v.tu    = tu;
@@ -1244,6 +1275,24 @@ inline void PVRRenderer::FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v
 
 void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 {
+    // Sans Z-buffer, la N64 dessine dans l'ordre d'envoi. Le PowerVR trie par
+    // profondeur : on donne a ces triangles une profondeur qui suit l'ordre,
+    // au fond tant qu'aucune 3D avec Z-buffer n'est passee (fonds), devant
+    // apres (interface). Chaque triangle est mis a l'echelle d'un seul facteur :
+    // les rapports de 1/w, donc la perspective des textures, sont gardes.
+    sPreLayer = count && !m_bZBuffer && !sTris3D;
+    if( sPreLayer )
+    {
+        sRectOrder++;
+        f32 layer = 0.000001f + f32( sRectOrder ) * 0.000000001f;
+#ifdef DC_DUMPVI
+        { extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 )
+          dbgio_printf( "NOZ n=%lu rhw %d %d %d e-9 pos.z %d\n", count, (int)( v[0].rhw * 1e9f ), (int)( v[1].rhw * 1e9f ), (int)( v[2].rhw * 1e9f ), (int)( v[0].pos.z * 1000 ) ); }
+#endif
+        for( u32 i = 0; i < count; i++ ) v[i].rhw = layer;	// couche plate : l'ordre prime
+    }
+    else if( count && gRDPOtherMode.z_upd )
+        sTris3D = 1;
     // Early out - Falls alle Vertices geclippt wurden, dann bereits hier abbrechen
     if (count == 0)
         return;

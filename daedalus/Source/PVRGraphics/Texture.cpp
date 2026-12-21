@@ -196,9 +196,11 @@ void ITexture::EndUpdate(DrawInfo *di)
 	        int mask = min - 1;
     		uint16_t* pixels = (uint16_t *)mpTexels;
     		uint16_t* vtex = (uint16_t*)mpTexture->GetData();
-    		for(int y=0; y<mHeight; y++)
+    		// Le remplissage jusqu'a la puissance de 2 repete le dernier texel : le
+    		// filtrage bilineaire ne va plus chercher du vide au bord (lignes entre les bandes)
+    		for(int y=0; y<mCorrectedHeight; y++)
     			for(int x=0; x<mCorrectedWidth; x++)
-    				vtex[TWIDOUT(x&mask,y&mask) + (x/min + y/min)*min*min] = pixels[(y*mWidth+x) % size];
+    				vtex[TWIDOUT(x&mask,y&mask) + (x/min + y/min)*min*min] = pixels[(y<mHeight?y:mHeight-1)*mWidth+(x<mWidth?x:mWidth-1)];
         }
         else
         {
