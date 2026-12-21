@@ -916,6 +916,9 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					gStatVIs = f32( gVerticalInterrupts - stat_vi ) * k;
 					gStatFPS = f32( gRDPFrame - stat_dl ) * k;
 					dbgio_printf( "[STAT] VI/s=%.2f FPS=%.2f PC=%08x\n", gStatVIs, gStatFPS, (unsigned)gCPUState.CurrentPC );
+#ifdef DC_BENCH
+					dbgio_printf( "[CHK] n=%lu acc=%08lx\n", (unsigned long)g_pu32RamBase[0x300004/4], (unsigned long)g_pu32RamBase[0x300008/4] );
+#endif
 					stat_t0 = now; stat_vi = gVerticalInterrupts; stat_dl = gRDPFrame;
 				}
 			}
