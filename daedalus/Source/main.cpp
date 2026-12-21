@@ -40,7 +40,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "Input/InputManager.h"		// CInputManager::Create/Destroy
 
-#include "Localisation/localization.h"
+#include "Localisation/Localization.h"
 
 #include "Resources/resource.h"
 

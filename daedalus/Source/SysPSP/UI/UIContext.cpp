@@ -32,12 +32,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "UIScreen.h"
 
-#include "PSPGraphics\FFXMaths.h"
-#include "PSPGraphics\Vector2.h"
-#include "PSPGraphics\Vector3.h"
-#include "PSPGraphics\GraphicsContext.h"
-#include "PSPGraphics\DrawText.h"
-#include "PSPGraphics\NativeTexture.h"
+#include "PSPGraphics/FFXMaths.h"
+#include "PSPGraphics/Vector2.h"
+#include "PSPGraphics/Vector3.h"
+#include "PSPGraphics/GraphicsContext.h"
+#include "PSPGraphics/DrawText.h"
+#include "PSPGraphics/NativeTexture.h"
 
 #define GL_TRUE                           1
 #define GL_FALSE                          0

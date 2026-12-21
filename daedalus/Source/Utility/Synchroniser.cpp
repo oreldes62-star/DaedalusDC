@@ -23,11 +23,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "DaedMathUtil.h"
 
-#include "Interface\MainWindow.h"
+#include "Interface/MainWindow.h"
 
-#include "Debug\DBGConsole.h"
+#include "Debug/DBGConsole.h"
 
-#include "Core\CPU.h"
+#include "Core/CPU.h"
 
 
 //*****************************************************************************

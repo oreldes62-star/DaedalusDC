@@ -24,10 +24,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "CodeGenerator.h"
 
-#include "Debug\Debug.h"
-#include "Core\Registers.h"
+#include "Core/Registers.h"
 
-#include "OSHLE\ultra_R4300.h"
+#include "OSHLE/ultra_R4300.h"
 
 static const u32 NUM_MIPS_REGISTERS = 32;
 

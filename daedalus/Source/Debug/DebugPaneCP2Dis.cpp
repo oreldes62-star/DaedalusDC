@@ -19,14 +19,14 @@
 */
 
 
-#include "StdAfx.h"
+#include "stdafx.h"
 #include "DebugPaneCP2Dis.h"
 
 #include "Core/RSP.h"
 #include "Core/Memory.h"
 #include "Core/R4300OpCode.h"
 
-#include "OSHLE/ultra_r4300.h"
+#include "OSHLE/ultra_R4300.h"
 
 #include "Utility/PrintOpCode.h"
 

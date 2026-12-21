@@ -29,13 +29,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <pspdisplay.h>
 #include <pspgu.h>
 
-#include "PSPGraphics\Vector2.h"
-#include "PSPGraphics\DrawText.h"
-#include "PSPGraphics\PSPColour.h"
+#include "PSPGraphics/Vector2.h"
+#include "PSPGraphics/DrawText.h"
+#include "PSPGraphics/PSPColour.h"
 
-#include "Core\ROM.h"
-#include "Core\RomSettings.h"
-#include "Interface\RomDB.h"
+#include "Core/ROM.h"
+#include "Core/RomSettings.h"
+#include "Interface/RomDB.h"
 
 #include "DaedIO.h"
 

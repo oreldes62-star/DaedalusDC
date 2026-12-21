@@ -1,174 +1,159 @@
 /*
- * PSP Software Development Kit - http://www.pspdev.org
- * -----------------------------------------------------------------------
- * Licensed under the BSD license, see LICENSE in PSPSDK root for details.
- *
- * Copyright (c) 2005 Jesper Svennevid
+ * DaedalusDC - point d'entree Dreamcast
+ * Portage d'origine : Simpson474 (2008), d'apres Daedalus PSP R8 de StrmnNrmn.
+ * GPL v2 - voir copying.txt
  */
-
 #include "stdafx.h"
 #include <kos.h>
-#include "core/memory.h"
-#include "core/pif.h"
-#include "core/cpu.h"
-#include "input/inputmanager.h"
-#include "debug/DBGConsole.h"
-#include "Interface\RomDB.h"
+#include <dc/biosfont.h>
+#include <dirent.h>
+#include <vector>
+#include <string>
+#include <algorithm>
+
+#include "Core/Memory.h"
+#include "Core/PIF.h"
+#include "Core/CPU.h"
+#include "Core/ROM.h"
+#include "Core/RomSettings.h"
+#include "Input/InputManager.h"
+#include "Debug/DBGConsole.h"
+#include "Interface/RomDB.h"
 #include "DaedIO.h"
-#include "conio/conio.h"
 
 TCHAR		g_szDaedalusExeDir[MAX_PATH+1] = "/cd/";
-TCHAR		g_szDaedalusName[] = "Daedalus";
+TCHAR		g_szDaedalusName[256] = "Daedalus";
 TCHAR		g_szDaedalusIniFile[MAX_PATH+1] = "/cd/daedalus.ini";
 TCHAR		g_szDaedalusLogFile[MAX_PATH+1] = "daedalus.txt";
 
+KOS_INIT_FLAGS( INIT_DEFAULT );
 
-// KOS initialisieren
-KOS_INIT_FLAGS(INIT_DEFAULT | INIT_MALLOCSTATS);
+static bool IsRom( const char * name )
+{
+	const char * ext = strrchr( name, '.' );
+	return ext && ( !strcasecmp( ext, ".z64" ) || !strcasecmp( ext, ".v64" ) || !strcasecmp( ext, ".n64" ) || !strcasecmp( ext, ".rom" ) );
+}
+
+static void ListRoms( std::vector< std::string > & roms )
+{
+	roms.clear();
+	DIR * d = opendir( "/cd" );
+	if( !d ) return;
+	while( struct dirent * e = readdir( d ) )
+		if( IsRom( e->d_name ) )
+			roms.push_back( e->d_name );
+	closedir( d );
+	std::sort( roms.begin(), roms.end() );
+}
+
+static void Text( int x, int y, u16 colour, const char * s )
+{
+	bfont_draw_str_ex( vram_s + y * 640 + x, 640, colour, 0x0008, 16, true, s );
+}
+
+static u32 ReadButtons()
+{
+	u32 b = 0;
+	MAPLE_FOREACH_BEGIN( MAPLE_FUNC_CONTROLLER, cont_state_t, st )
+		b |= st->buttons;
+	MAPLE_FOREACH_END()
+	return b;
+}
+
+static std::string SelectRom()
+{
+	std::vector< std::string > roms;
+	ListRoms( roms );
+
+	int sel = 0;
+	bool redraw = true;
+	u32 last = ~0u;
+	const int PAGE = 13;
+
+	// Une seule ROM : lancement direct
+	if( roms.size() == 1 )
+		return roms[0];
+
+	for( ;; )
+	{
+		if( redraw )
+		{
+			vid_clear( 0, 0, 64 );
+			Text( 40, 24, 0xFFE0, "DaedalusDC - Nintendo 64" );
+			if( roms.empty() )
+			{
+				Text( 40, 90, 0xF800, "Aucune ROM (.z64 .v64 .n64) sur le disque" );
+				Text( 40, 420, 0xC618, "Y : relire le disque" );
+			}
+			else
+			{
+				int top = ( sel / PAGE ) * PAGE;
+				for( int i = top; i < (int)roms.size() && i < top + PAGE; i++ )
+				{
+					std::string s = ( i == sel ? "> " : "  " ) + roms[i].substr( 0, 42 );
+					Text( 40, 76 + ( i - top ) * 25, i == sel ? 0xFFFF : 0x9CF3, s.c_str() );
+				}
+				Text( 40, 420, 0xC618, "Haut/Bas : choisir   A : lancer" );
+			}
+			redraw = false;
+		}
+
+		thd_sleep( 16 );
+		u32 b = ReadButtons();
+		u32 pressed = b & ~last;
+		last = b;
+
+		if( pressed & CONT_Y ) { ListRoms( roms ); sel = 0; redraw = true; }
+		if( roms.empty() ) continue;
+		if( pressed & CONT_DPAD_DOWN ) { sel = ( sel + 1 ) % roms.size(); redraw = true; }
+		if( pressed & CONT_DPAD_UP )   { sel = ( sel + roms.size() - 1 ) % roms.size(); redraw = true; }
+		if( pressed & ( CONT_A | CONT_START ) ) return roms[sel];
+	}
+}
+
 int main()
 {
-    // Debugausgabe initialisieren (serielles Kabel)
-	dbgio_init();
+	// Pas de DM_*_IL force : KOS choisit VGA ou video selon le cable branche
+	vid_set_mode( DM_640x480, PM_RGB565 );
 
-     // Video-Mode festlegen
-	vid_set_mode( DM_640x480_NTSC_IL, PM_RGB565 );
-	
-	// GPU initialisieren
-	pvr_init_defaults();
-	pvr_set_bg_color( 0.0f, 0.0f, 1.0f );
-	
-	// Debug-Konsole erstellen (wenn Sie auch nichts macht)
-	if (!CDebugConsole::Create())
-		return 1;
+	pvr_init_params_t params = { { PVR_BINSIZE_16, 0, PVR_BINSIZE_16, 0, 0 }, 512 * 1024, 0, 0, 0, 3 };
 
-    // Debug-Konsole aktivieren
-	CDebugConsole::Get()->EnableConsole(false);
-	DBGConsole_Msg( 0, "Konsole aktiv" );
-		
-	// CRomSettingsDB erstellen
-	if (!CRomSettingsDB::Create())
-		return 1;
+	dbgio_dev_select( "scif" );
+	if( !CDebugConsole::Create() ) return 1;
+	CDebugConsole::Get()->EnableConsole( false );
 
-	// CRomSettingsDB aus INI-Datei erstellen
-	if (!CRomSettingsDB::Get()->OpenIniFile( g_szDaedalusIniFile ))
+	if( !CRomSettingsDB::Create() ) return 1;
+	CRomSettingsDB::Get()->OpenIniFile( g_szDaedalusIniFile );
+
+	if( !Memory_Init() )
 	{
-
-	}
-	
-    // Speicher initialisieren
-   	if (!Memory_Init())
+		Text( 40, 200, 0xF800, "Memoire insuffisante" );
 		return 1;
+	}
+	if( !CRomDB::Create() ) return 1;
+	if( !CInputManager::Create() || !CInputManager::Get()->Initialise() ) return 1;
+	if( !CController::Create() ) return 1;
 
-    // ROM-DB erstellen
-    if (!CRomDB::Create())
-        return 1;
-
-    // ROM-DB laden
-    char romdb_filename[ MAX_PATH + 1 ];
-	IO::Path::Combine( romdb_filename, g_szDaedalusExeDir, "rom.db" );
-	if(!CRomDB::Get()->OpenDB(romdb_filename))
+	for( ;; )
 	{
-		// Wird ziemlich sicher nicht existieren -- ist aber kein Problem
-	}
-	
-	// Input-Manager erstellen
-	if (!CInputManager::Create())
-		return 1;
-	if(!CInputManager::Get()->Initialise())
-		return 1;
-	if (!CController::Create())
-		return 1;
-    
-	// CD-Inhalt auflisten
-	uint32 hnd = fs_open("/cd", O_RDONLY | O_DIR);
-	if (!hnd) {
-		conio_printf("Error accesing disk\n");
-		return -1;
-	}
+		std::string rom = SelectRom();
+		vid_clear( 0, 0, 64 );
+		Text( 40, 200, 0xFFFF, "Chargement..." );
 
-	conio_init(CONIO_TTY_PVR, CONIO_INPUT_LINE);
-	
-	// So lange ausführen, bis eine ROM-Datei ausgewählt wurde
-	bool bSelected = false;
-	char rom_filename[256];
-	while(!bSelected)
-	{
-		dirent_t *ent = fs_readdir(hnd);
-		if(ent == NULL)
+		std::string path = std::string( "/cd/" ) + rom;
+		if( ROM_LoadFile( path.c_str() ) )
 		{
-			// Verzeichnis schließen und anschließend noch einmal neu auflisten
-			fs_close(hnd);
-			hnd = fs_open("/cd", O_RDONLY | O_DIR);
-			if (!hnd) {
-				conio_printf("Error accesing disk\n");
-				return -1;
-			}
-
-			ent = fs_readdir(hnd);
-			if(ent == NULL)
-			{
-				conio_printf("Empty disk\n");
-				return -1;
-			}
+			pvr_init( &params );
+			pvr_set_bg_color( 0.0f, 0.0f, 0.0f );
+			CPU_Run();
+			pvr_shutdown();
+			vid_set_mode( DM_640x480, PM_RGB565 );
 		}
-
-		// Bildschirm löschen
-		conio_clear();
-		conio_gotoxy(0, 0);
-
-		// Aktuelle Datei ausgeben
-		conio_printf("Press Start to boot the ROM.\nPress A to list next ROM.\n");
-		conio_printf(ent->name);
-
-		// So lange ausführen, bis eine der beiden erlaubten Tasten gedrückt wird
-		bool bPressed = false;
-		bool bLastPressedA = false;
-		while(!bPressed)
+		else
 		{
-			// Für jeden angeschlossenen Kontroller ausführen
-			MAPLE_FOREACH_BEGIN( MAPLE_FUNC_CONTROLLER, cont_state_t, st )
-				// A-Taste gedrückt, nächste ROM-Datei anzeigen
-				if(st->buttons & CONT_A)
-					bLastPressedA = true;
-				if( bLastPressedA && !(st->buttons & CONT_A) )
-					bPressed = true;
-
-				// Auswahl getätigt
-				if( st->buttons & CONT_START )
-				{
-					// ROM-Pfad kopieren
-					sprintf(rom_filename, "/cd/%s", ent->name);
-					bPressed = true;
-					bSelected = true;
-				}
-
-			MAPLE_FOREACH_END()
+			Text( 40, 240, 0xF800, "Impossible de lire cette ROM" );
+			thd_sleep( 2500 );
 		}
 	}
-
-	// Menü aufräumen
-	fs_close(hnd);
-	conio_shutdown();
-
-    RomID		rom_id;
-	u32			rom_size;
-	ECicType	boot_type;
-	
-    if(ROM_GetRomID( rom_filename, &rom_id, &rom_size, &boot_type ))
-	{
-		RomSettings		settings;
-
-		if ( !CRomSettingsDB::Get()->GetSettings( rom_id, &settings ) )
-		{
-			ROM_ResetSettings( &settings );
-		}
-
-        ROM_LoadFile( rom_filename, rom_id, settings );
-	}
-	printf("ROM loaded\n");
-
-    // Emulation starten
-	CPU_Run();
-
-    return 0;
+	return 0;
 }

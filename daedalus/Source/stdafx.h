@@ -147,7 +147,7 @@ extern CComModule _Module;
 #define use(x)	do { } while(&(x) != &(x))
 
 
-#include "Debug\DaedalusAssert.h"
+#include "Debug/DaedalusAssert.h"
 #include "DaedalusTypes.h"
 
 using namespace daedalus;

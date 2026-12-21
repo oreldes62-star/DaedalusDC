@@ -31,7 +31,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "Utility/ROMFile.h"
 
-#include "OSHLE/Patch.h"
+#include "OSHLE/patch.h"
 #include "OSHLE/ultra_R4300.h"
 
 // I could have used the Standard C++ Library but it seems to grow memory streams by a constant 0x200 (resulting in extremely slow behavior)

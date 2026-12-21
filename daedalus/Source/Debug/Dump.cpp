@@ -24,15 +24,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "MyDebug.h"
 #include "DBGConsole.h"
 
-#include "Core\Memory.h"
-#include "Core\CPU.h"
-#include "Core\RSP.h"
-#include "Core\Interrupt.h"
-#include "Core\ROMBuffer.h"
-#include "Utility\PrintOpCode.h"
-#include "OSHLE\Patch.h"		// For GetCorrectOp
-#include "OSHLE\ultra_r4300.h"
-#include "Interface\MainWindow.h"	// Main_SelectSaveDir()
+#include "Core/Memory.h"
+#include "Core/CPU.h"
+#include "Core/RSP.h"
+#include "Core/Interrupt.h"
+#include "Core/ROMBuffer.h"
+#include "Utility/PrintOpCode.h"
+#include "OSHLE/patch.h"		// For GetCorrectOp
+#include "OSHLE/ultra_R4300.h"
+#include "Interface/MainWindow.h"	// Main_SelectSaveDir()
 
 #include "DaedIO.h"
 

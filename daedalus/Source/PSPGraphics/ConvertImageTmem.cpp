@@ -20,7 +20,7 @@ Copyright (C) 2001 StrmnNrmn
 #include "stdafx.h"
 #include "TextureCache.h"
 #include "ConvertImage.h"
-#include "Core\Memory.h"
+#include "Core/Memory.h"
 
 #include "RDP.h"
 

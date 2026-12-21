@@ -1,15 +1,15 @@
 #ifndef PVR_RENDER_H
 #define PVR_RENDER_H
-#include "StdAfx.h"
+#include "stdafx.h"
 
-#include "core/memory.h"
+#include "Core/Memory.h"
 #include "Debug/MyDebug.h"
 #include "Debug/DBGConsole.h"
 
-#include "texture.h"
-#include "texturecache.h"
-#include "convertImage.h"
-#include "nativeTexture.h"
+#include "Texture.h"
+#include "TextureCache.h"
+#include "ConvertImage.h"
+#include "NativeTexture.h"
 #include "math/vmath.h"
 #include "RDP.h"
 
@@ -209,7 +209,7 @@ public:
     void				SetSmoothShade( bool bSmoothShade )		{ mSmoothShade = bSmoothShade; }
 	void				SetAlphaRef(u32 dwAlpha)                {}
 
-	inline void InitRectVertex(N64VERTEX &v, float x, float y, float tu, float tv, uint32 color = PVR_PACK_COLOR(1.0f, 1.0f, 1.0f, 1.0f));
+	inline void InitRectVertex(N64VERTEX &v, float x, float y, float tu, float tv, uint32_t color = PVR_PACK_COLOR(1.0f, 1.0f, 1.0f, 1.0f));
     inline void InitN64Vertex(N64VERTEX & v, u32 dwV);
 	inline void InitTLitVertex(N64VERTEX & v, u32 dwV);
 	inline void InitLitVertex(N64VERTEX & v, u32 dwV);

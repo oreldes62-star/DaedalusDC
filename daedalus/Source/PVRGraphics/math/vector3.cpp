@@ -3,10 +3,6 @@
 #include <kos.h>
 #include <math.h>
 
-extern "C" float vec_length_sqrt( float *v );
-extern "C" void vec_length( float *v0 );
-extern "C" void  vec_normalize( float *v );
-extern "C" float vec_dot( float *v0, float *v1 );
 static tVector3 sm __attribute__((aligned(32)));
 /*
  * Initialisierungskonstruktor
@@ -115,56 +111,6 @@ float& tVector3::operator [] ( int iIndex )
 {
 	return ((float *)this)[iIndex];
 }
-#define vector_normalize(x, y, z ) { \
-	register float __x __asm__("fr0") = (x); \
-	register float __y __asm__("fr1") = (y); \
-	register float __z __asm__("fr2") = (z); \
-	__asm__ __volatile__( \
-		"fmov	fr0, fr4\n" \
-    	"fmov	fr1, fr5\n" \
-	    "fmov	fr2, fr6\n" \
-        "fldi0  fr7\n" \
-       	"fipr	fv4, fv4\n" \
-	    "fmov	fr7, fr0\n" \
-	    ".short	0xf07d\n" \
-        "fmov	fr0, fr7\n" \
-        "fmov	fr4, fr0\n" \
-	    "fmul	fr7, fr0\n" \
-	    "fmul	fr7, fr1\n" \
-	    "fmul	fr7, fr2\n" \
-		: "=f" (__x), "=f" (__y), "=f" (__z) \
-		: "0" (__x), "1" (__y), "2" (__z) \
-		: "fr3" ); \
-	x = __x; y = __y; z = __z; \
-}
-
-#define vector_length(x, y, z, d) { \
-	register float __x __asm__("fr0") = (x); \
-	register float __y __asm__("fr1") = (y); \
-	register float __z __asm__("fr2") = (z); \
-	register float __d __asm__("fr3") = (0); \
-	__asm__ __volatile__( \
-       	"fipr	fv0, fv0\n" \
-	    "fsqrt	fr3\n" \
-		: "=f" (__x), "=f" (__y), "=f" (__z), "=f" (__d) \
-		: "0" (__x), "1" (__y), "2" (__z), "3" (__d) \
-		: "fr3" ); \
-	d = __d; \
-}
-
-#define vector_length_sqrt(x, y, z, d) { \
-	register float __x __asm__("fr0") = (x); \
-	register float __y __asm__("fr1") = (y); \
-	register float __z __asm__("fr2") = (z); \
-	register float __d __asm__("fr3") = (0); \
-	__asm__ __volatile__( \
-       	"fipr	fv0, fv0\n" \
-		: "=f" (__x), "=f" (__y), "=f" (__z), "=f" (__d) \
-		: "0" (__x), "1" (__y), "2" (__z), "3" (__d) \
-		: "fr3" ); \
-	d = __d; \
-}
-
 /*
  * Berechnet das Produkt zweier Vektoren
  * other: Zweiter Vektor
@@ -262,9 +208,12 @@ tVector3 tVector3::normalize()
 		
 	return (*this) * frsqrt( len );*/
 	
-    tVector3 erg( x, y, z);
-    vector_normalize( erg.x, erg.y, erg.z );
-//    vec_normalize( (float *)&erg );
+	// L'ancien asm n'annoncait pas les registres fr4-fr7 au compilateur : reecrit en C.
+	float len = x * x + y * y + z * z;
+	if( len <= 0.0f )
+		return (*this);
+	float inv = frsqrt( len );
+	tVector3 erg( x * inv, y * inv, z * inv );
     return erg;
 }
 

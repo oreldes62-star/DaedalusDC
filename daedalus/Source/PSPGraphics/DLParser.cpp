@@ -21,18 +21,18 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "DLParser.h"
 #include "PSPRenderer.h"
-#include "Utility\Profiler.h"
+#include "Utility/Profiler.h"
 #include "GraphicsContext.h"
 
 #include "RDP.h"
 
 #include "DebugDisplayList.h"
 
-#include "Debug\Dump.h"
+#include "Debug/Dump.h"
 
-#include "Core\Memory.h"
-#include "Core\ROM.h"
-#include "Core\CPU.h"
+#include "Core/Memory.h"
+#include "Core/ROM.h"
+#include "Core/CPU.h"
 
 #include "TextureCache.h"
 #include "ConvertImage.h"			// Convert555ToRGBA
@@ -45,7 +45,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "DaedTiming.h"
 #include "DaedIO.h"
 
-#include "Debug\DBGConsole.h"
+#include "Debug/DBGConsole.h"
 
 #include <vector>
 

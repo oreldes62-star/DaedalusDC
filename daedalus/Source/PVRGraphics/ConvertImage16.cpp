@@ -17,11 +17,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 
-#include "StdAfx.h"
+#include "stdafx.h"
 #include "RDP.h"
-#include "core/memory.h"
-#include "texture.h"
-#include "texturecache.h"
+#include "Core/Memory.h"
+#include "Texture.h"
+#include "TextureCache.h"
 #include "ConvertImage.h"
 
 // Still to be swapped:

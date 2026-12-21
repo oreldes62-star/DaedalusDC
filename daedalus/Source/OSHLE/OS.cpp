@@ -20,9 +20,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "stdafx.h"
 
 // This file contains high level os emulation routines
-#include "os.h"
+#include "OS.h"
 #include "OSMesgQueue.h"
-#include "ultra_r4300.h"
+#include "ultra_R4300.h"
 
 #ifdef DAED_OS_MESSAGE_QUEUES
 // For keeping track of message queues we've created:

@@ -25,8 +25,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RSP.h"
 #include "Interrupt.h"
 
-#include "OSHLE/Patch.h"				// For g_PatchSymbols
-#include "OSHLE/ultra_r4300.h"
+#include "OSHLE/patch.h"				// For g_PatchSymbols
+#include "OSHLE/ultra_R4300.h"
 
 #include "ROM.h"
 #include "Core/Registers.h"			// For REG_?? defines

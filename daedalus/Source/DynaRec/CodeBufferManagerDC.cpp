@@ -22,7 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "DaedMathUtil.h"
 
-#include "Debug\DBGConsole.h"
+#include "Debug/DBGConsole.h"
 
 #include "CodeGeneratorX86.h"
 #include "CodeGeneratorDC.h"

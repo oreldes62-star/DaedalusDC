@@ -18,13 +18,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "stdafx.h"
-#include "Patch.h"
+#include "patch.h"
 
 #ifdef DAEDALUS_ENABLE_OS_HOOKS
 
-#include "Daedalus_CRC.h"
+#include "daedalus_crc.h"
 
-#include "Debug/Debug.h"
 #include "Core/Memory.h"
 #include "Core/CPU.h"		// For CPU_AddJob()
 #include "Interface/MainWindow.h"	// For Main_SetStatus
@@ -34,12 +33,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Core/ROM.h"
 
 #include "patch_symbols.h"
-#include "os.h"
+#include "OS.h"
 
 #include "ultra_os.h"
 #include "ultra_rcp.h"
 #include "ultra_sptask.h"
-#include "ultra_r4300.h"
+#include "ultra_R4300.h"
 
 #include "OSMesgQueue.h"
 

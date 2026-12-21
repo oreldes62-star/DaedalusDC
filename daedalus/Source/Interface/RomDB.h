@@ -27,7 +27,7 @@
 
 #include "DaedSingleton.h"
 
-#include "Core\ROM.h"
+#include "Core/ROM.h"
 
 
 class	RomID;

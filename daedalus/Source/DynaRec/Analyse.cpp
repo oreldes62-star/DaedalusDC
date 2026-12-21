@@ -18,15 +18,15 @@
 
 */
 
-#include "StdAfx.h"
+#include "stdafx.h"
 
 #if 0
 
 #include "DynarecCode.h"
 
-#include "Core\Registers.h"
+#include "Core/Registers.h"
 
-#include "OSHLE\ultra_r4300.h"
+#include "OSHLE/ultra_R4300.h"
 
 
 typedef bool (*AnalyseInstructionType)( CDynarecCode *pCode, OpCode op, u32 * p_flags );

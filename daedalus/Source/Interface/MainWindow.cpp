@@ -27,33 +27,32 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "DaedTiming.h"
 #include "DaedIO.h"
 
-#include "Core\Interrupt.h"
-#include "Core\CPU.h"
-#include "Core\PIF.h"
-#include "Core\ROM.h"
-#include "Core\SaveState.h"
-#include "Core\RomSettings.h"
+#include "Core/Interrupt.h"
+#include "Core/CPU.h"
+#include "Core/PIF.h"
+#include "Core/ROM.h"
+#include "Core/SaveState.h"
+#include "Core/RomSettings.h"
 
-#include "Debug\DBGConsole.h"
-#include "Debug\Debug.h"
+#include "Debug/DBGConsole.h"
 
-#include "Input\InputManager.h"
+#include "Input/InputManager.h"
 
-#include "Interface\ConfigDialog.h"
-#include "Interface\RomSettingsDialog.h"
+#include "Interface/ConfigDialog.h"
+#include "Interface/RomSettingsDialog.h"
 
-#include "OSHLE\ultra_rcp.h"
-#include "OSHLE\ultra_r4300.h"
-#include "OSHLE\ultra_os.h"			// Controller buttons defs
+#include "OSHLE/ultra_rcp.h"
+#include "OSHLE/ultra_R4300.h"
+#include "OSHLE/ultra_os.h"			// Controller buttons defs
 
-#include "Utility\FileNameHandler.h"
-#include "Utility\ResourceString.h"		// Useful everywhere
+#include "Utility/FileNameHandler.h"
+#include "Utility/ResourceString.h"		// Useful everywhere
 
-#include "Resources\resource.h"
+#include "Resources/resource.h"
 
-#include "Plugins\AudioPlugin.h"
-#include "Plugins\GraphicsPlugin.h"
-#include "Plugins\DaedalusGraphics.h"
+#include "Plugins/AudioPlugin.h"
+#include "Plugins/GraphicsPlugin.h"
+#include "Plugins/DaedalusGraphics.h"
 
 
 //*****************************************************************************

@@ -31,11 +31,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "PIF.h"
 #include "Interrupt.h"
 
-#include "Debug\MyDebug.h"
-#include "Debug\DBGConsole.h"
+#include "Debug/MyDebug.h"
+#include "Debug/DBGConsole.h"
 
-#include "OSHLE\OSTask.h"
-#include "OSHLE\Patch.h"
+#include "OSHLE/OSTask.h"
+#include "OSHLE/patch.h"
 
 u32 s_nNumDmaTransfers = 0;		// Incremented on every Cart->RDRAM Xfer
 u32 s_nTotalDmaTransferSize = 0;	// Total size of every Cart->RDRAM Xfer

@@ -20,9 +20,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "stdafx.h"
 #include "AssemblyWriterDC.h"
 
-#include "Core\Registers.h"
+#include "Core/Registers.h"
 
-#include "OSHLE\ultra_R4300.h"
+#include "OSHLE/ultra_R4300.h"
 
 #include <limits.h>
 

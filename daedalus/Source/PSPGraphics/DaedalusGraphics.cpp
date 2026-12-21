@@ -28,7 +28,7 @@
 #include "GraphicsContext.h"
 #include "VideoMemoryManager.h"
 
-#include "Utility\Profiler.h"
+#include "Utility/Profiler.h"
 #include "TextureCache.h"
 
 #include "DLParser.h"

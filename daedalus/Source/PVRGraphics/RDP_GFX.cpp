@@ -28,7 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "ROM.h"			// ROM_Check_Ucode
 #include "RDP.h"
 #include "RDP_GFX.h"
-#include "core/memory.h"
+#include "Core/Memory.h"
 
 
 #include "daedalus_crc.h"

@@ -739,7 +739,7 @@ bool PVRRenderer::FillRect( const tVector2 & xy0, const tVector2 & xy1, u32 colo
     return true;
 }
 
-inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu, float tv, uint32 color)
+inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu, float tv, uint32_t color)
 {
     // Vertex mit Daten füllen
     v.pos.x = x * m_fScreenMultX;
@@ -1100,7 +1100,7 @@ void PVRRenderer::StoreTris(N64VERTEX *v, u32 count)
     }
 
 	// Zeiger auf die aktuelle VertexBuffer-Position aktualisieren
-	m_pVertexBufferPtr = (uint8 *)vert;
+	m_pVertexBufferPtr = (uint8_t *)vert;
 }
 
 inline void PVRRenderer::FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v, u32 count)

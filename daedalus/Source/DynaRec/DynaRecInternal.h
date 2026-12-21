@@ -20,8 +20,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef DYNARECINTERNAL_H_
 #define DYNARECINTERNAL_H_
 
-#include "Core\R4300.h"
-#include "Core\CPU.h"
+#include "Core/R4300.h"
+#include "Core/CPU.h"
 
 #include "DynarecCode.h"
 

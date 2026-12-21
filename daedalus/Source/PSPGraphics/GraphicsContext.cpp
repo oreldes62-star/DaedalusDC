@@ -21,11 +21,11 @@
 #include "stdafx.h"
 #include "GraphicsContext.h"
 #include "PngUtil.h"
-#include "Debug\DBGConsole.h"
-#include "Debug\Dump.h"
-#include "Utility\Profiler.h"
+#include "Debug/DBGConsole.h"
+#include "Debug/Dump.h"
+#include "Utility/Profiler.h"
 
-#include "Core\ROM.h"
+#include "Core/ROM.h"
 
 #include "DaedIO.h"
 #include "DaedTiming.h"

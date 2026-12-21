@@ -27,10 +27,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "DaedStream.h"
 #include "DaedIO.h"
 
-#include "Debug\DBGConsole.h"
+#include "Debug/DBGConsole.h"
 
-#include "Utility\ROMFile.h"
-#include "Utility\ROMFileCache.h"
+#include "Utility/ROMFile.h"
+#include "Utility/ROMFileCache.h"
 
 
 namespace

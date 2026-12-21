@@ -22,6 +22,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "stdafx.h"
 
 #include "CPU.h"
+#ifdef DAEDALUS_DC
+#include <kos/dbgio.h>
+#endif
 #include "Registers.h"					// For REG_?? defines
 #include "RSP_HLE.h"
 #include "RSP.h"
@@ -46,10 +49,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "DynaRec/FragmentCache.h"
 #include "DynaRec/Fragment.h"
-#include "Dynarec/TraceRecorder.h"
+#include "DynaRec/TraceRecorder.h"
 
 #include "OSHLE/ultra_R4300.h"
-#include "OSHLE/Patch.h"				// GetCorrectOp
+#include "OSHLE/patch.h"				// GetCorrectOp
 
 #include "Interface/MainWindow.h"		// For MWM_STARTEMU etc
 
@@ -163,6 +166,8 @@ static float		g_fVITimeSamples[ MAX_VI_TIME_SAMPLES ];
 static u32			gCurrentVITimeSample( 0 );
 static f32			gCurrentRate( 0.0f );
 static u32			gVerticalInterrupts( 0 );
+f32					gStatVIs( 0.0f );
+f32					gStatFPS( 0.0f );
 static f32			gTvRefreshFrequency( 1.0f / 60.0f );
 static u32			VI_INTR_CYCLES( 625000 );
 
@@ -898,6 +903,23 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 			CPU_AddEvent(VI_INTR_CYCLES, CPU_EVENT_VBL);
 
 			gVerticalInterrupts++;
+#ifdef DAEDALUS_DC
+			// Mesure de vitesse : VI/s (60 = pleine vitesse) et images/s
+			{
+				extern u32 gRDPFrame;
+				static u64 stat_t0 = 0; static u32 stat_vi = 0, stat_dl = 0;
+				NTiming::GetPreciseTime( &now );
+				if( stat_t0 == 0 ) { stat_t0 = now; stat_vi = gVerticalInterrupts; stat_dl = gRDPFrame; }
+				else if( now - stat_t0 >= 1000 )
+				{
+					f32 k = 1000.0f / f32( u32( now - stat_t0 ) );
+					gStatVIs = f32( gVerticalInterrupts - stat_vi ) * k;
+					gStatFPS = f32( gRDPFrame - stat_dl ) * k;
+					dbgio_printf( "[STAT] VI/s=%.2f FPS=%.2f PC=%08x\n", gStatVIs, gStatFPS, (unsigned)gCPUState.CurrentPC );
+					stat_t0 = now; stat_vi = gVerticalInterrupts; stat_dl = gRDPFrame;
+				}
+			}
+#endif
 
 			{
 				float fCurrentRate;

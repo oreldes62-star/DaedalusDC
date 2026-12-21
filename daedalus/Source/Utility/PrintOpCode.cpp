@@ -23,7 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Core/R4300OpCode.h"
 #include "PrintOpCode.h"
 
-#include "OSHLE/Patch.h"		// For Definition of GetCorrectOp
+#include "OSHLE/patch.h"		// For Definition of GetCorrectOp
 
 
 static char *Cop1BC1OpCodeNames[4] = {

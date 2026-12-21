@@ -21,7 +21,7 @@ Copyright (C) 2001 StrmnNrmn
 #include "TextureCache.h"
 #include "RDP.h"
 #include "ConvertImage.h"
-#include "Core\Memory.h"
+#include "Core/Memory.h"
 
 #include "RDP.h"
 

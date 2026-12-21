@@ -26,7 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "CodeBufferManager.h"
 #include "CodeGenerator.h"
 
-#include "OSHLE/ultra_r4300.h"		// C0_COUNT
+#include "OSHLE/ultra_R4300.h"		// C0_COUNT
 
 #include "Core/CPU.h"
 #include "Core/Interrupt.h"
@@ -34,7 +34,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "Core/Registers.h"			// For REG_?? / RegNames
 
-#include "Debug/Debug.h"
 #include "Debug/DBGConsole.h"
 #include "Utility/Profiler.h"
 #include "Utility/PrintOpCode.h"

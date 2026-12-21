@@ -1,8 +1,8 @@
-#include "StdAfx.h"
+#include "stdafx.h"
 #include "InputManager.h"
 
 #include <kos.h>
-#include "core/cpu.h"
+#include "Core/CPU.h"
 
 #include "Utility/Synchroniser.h"
 #include "Utility/IniFile.h"

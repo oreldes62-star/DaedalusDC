@@ -19,10 +19,10 @@
 */
 
 
-#include "StdAfx.h"
+#include "stdafx.h"
 #include "DebugPaneMemory.h"
 
-#include "Core\Memory.h"
+#include "Core/Memory.h"
 
 //*****************************************************************************
 //* Static variables

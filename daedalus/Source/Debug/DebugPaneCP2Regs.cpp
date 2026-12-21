@@ -19,13 +19,13 @@
 */
 
 
-#include "StdAfx.h"
+#include "stdafx.h"
 #include "DebugPaneCP2Regs.h"
 
-#include "Core\RSP.h"
-#include "Core\Memory.h"
-#include "Core\Registers.h"
-#include "OSHLE\ultra_r4300.h"
+#include "Core/RSP.h"
+#include "Core/Memory.h"
+#include "Core/Registers.h"
+#include "OSHLE/ultra_R4300.h"
 
 //*****************************************************************************
 //* Static variables

@@ -25,7 +25,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RSP.h"
 #include "Memory.h"
 
-#include "Debug/Debug.h"
 #include "Debug/Dump.h"			// For Dump_GetDumpDirectory()
 
 #include "OSHLE/ultra_rcp.h"

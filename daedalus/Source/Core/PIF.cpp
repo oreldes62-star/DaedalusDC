@@ -95,7 +95,6 @@ area assignment does not change. After Tx/RxData assignment, this flag is reset 
 #include "DaedMathUtil.h"
 
 #include "Debug/DBGConsole.h"
-#include "Debug/Debug.h"
 #include "Input/InputManager.h"
 #include "Debug/Dump.h"		// Dump_GetSaveDirectory()
 

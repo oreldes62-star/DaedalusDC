@@ -27,23 +27,22 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RomSettings.h"
 #include "Compatibility.h"
 
-#include "Daedalus_CRC.h"
+#include "daedalus_crc.h"
 #include "DaedStream.h"
 #include "DaedIO.h"
 
-#include "Interface\MainWindow.h"
-#include "Interface\RomDB.h"
+#include "Interface/MainWindow.h"
+#include "Interface/RomDB.h"
 
-#include "Debug\DBGConsole.h"
-#include "Debug\Debug.h"
-#include "OSHLE\Patch.h"			// Patch_ApplyPatches
-#include "OSHLE\ultra_r4300.h"
-#include "OSHLE\ultra_os.h"		// System type
+#include "Debug/DBGConsole.h"
+#include "OSHLE/patch.h"			// Patch_ApplyPatches
+#include "OSHLE/ultra_R4300.h"
+#include "OSHLE/ultra_os.h"		// System type
 
-#include "Utility\ROMFile.h"
+#include "Utility/ROMFile.h"
 
-#include "Plugins\AudioPlugin.h"
-#include "Plugins\GraphicsPlugin.h"
+#include "Plugins/AudioPlugin.h"
+#include "Plugins/GraphicsPlugin.h"
 
 
 #undef min

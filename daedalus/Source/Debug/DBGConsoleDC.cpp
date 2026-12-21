@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "stdafx.h"
 #include "DBGConsole.h"
+#include <kos.h>
 #include <stdarg.h>
 
 class IDebugConsole : public CDebugConsole
@@ -114,7 +115,7 @@ void __cdecl	IDebugConsole::Msg(u32 type, const TCHAR * szFormat, ...)
 	vsprintf( mFormattingBuffer, szFormat, va );
 	va_end( va );
 
-    printf("%s\n", mFormattingBuffer);
+    dbgio_write_str( mFormattingBuffer ); dbgio_write_str( "\n" );
 }
 
 //*****************************************************************************

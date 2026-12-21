@@ -21,17 +21,17 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "DLParser.h"
 #include "PVRRenderer.h"
-#include "Utility\Profiler.h"
+#include "Utility/Profiler.h"
 
 #include "RDP.h"
 
 #include "DebugDisplayList.h"
 
-#include "Debug\Dump.h"
+#include "Debug/Dump.h"
 
-#include "Core\Memory.h"
-#include "Core\ROM.h"
-#include "Core\CPU.h"
+#include "Core/Memory.h"
+#include "Core/ROM.h"
+#include "Core/CPU.h"
 
 #include "TextureCache.h"
 #include "ConvertImage.h"			// Convert555ToRGBA
@@ -44,7 +44,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "DaedTiming.h"
 #include "DaedIO.h"
 
-#include "Debug\DBGConsole.h"
+#include "Debug/DBGConsole.h"
 
 #include <vector>
 #include "math/vmath.h"
@@ -4291,7 +4291,7 @@ void DLParser_LoadTLut( MicroCodeCommand command )
 //*****************************************************************************
 //
 //*****************************************************************************
-inline f32 round( f32 x )
+inline f32 RoundTex( f32 x )
 {
 	return (f32)(s32)( x + 0.5f );
 }
@@ -4338,11 +4338,11 @@ void DLParser_TexRect( MicroCodeCommand command )
 	// We round these value here, so that we get nice texturemapping when tiling
 	// backgrounds. This is pretty noticeable on MKrt and TSph
 	//
-	xy0.x = round( xy0.x );
-	xy0.y = round( xy0.y );
+	xy0.x = RoundTex( xy0.x );
+	xy0.y = RoundTex( xy0.y );
 
-	xy1.x = round( xy1.x );
-	xy1.y = round( xy1.y );
+	xy1.x = RoundTex( xy1.x );
+	xy1.y = RoundTex( xy1.y );
 
 	uv1.x = uv0.x + d.x * ( xy1.x - xy0.x );
 	uv1.y = uv0.y + d.y * ( xy1.y - xy0.y );
@@ -4404,11 +4404,11 @@ void DLParser_TexRectFlip( MicroCodeCommand command )
 	// We round these value here, so that we get nice texturemapping when tiling
 	// backgrounds. This is pretty noticeable on MKrt and TSph
 	//
-	xy0.x = round( xy0.x );
-	xy0.y = round( xy0.y );
+	xy0.x = RoundTex( xy0.x );
+	xy0.y = RoundTex( xy0.y );
 
-	xy1.x = round( xy1.x );
-	xy1.y = round( xy1.y );
+	xy1.x = RoundTex( xy1.x );
+	xy1.y = RoundTex( xy1.y );
 
 	uv1.x = uv0.x + d.x * ( xy1.y - xy0.y );		// Flip - use y
 	uv1.y = uv0.y + d.y * ( xy1.x - xy0.x );		// Flip - use x

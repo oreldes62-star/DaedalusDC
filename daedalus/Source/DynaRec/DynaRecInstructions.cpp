@@ -5,14 +5,13 @@
 #include "DynaRecInternal.h"
 #include "CodeGenerator.h"
 
-#include "Debug\Debug.h"
-#include "Debug\DBGConsole.h"
+#include "Debug/DBGConsole.h"
 
-#include "Core\R4300.h"
+#include "Core/R4300.h"
 
-#include "Core\Registers.h"			// For REG_?? / RegNames
+#include "Core/Registers.h"			// For REG_?? / RegNames
 
-#include "OSHLE\ultra_R4300.h"
+#include "OSHLE/ultra_R4300.h"
 
 //*****************************************************************************
 //

@@ -34,13 +34,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Registers.h"
 #include "R4300.h"
 
-#include "Debug\DBGConsole.h"
-#include "Debug\Debug.h"
+#include "Debug/DBGConsole.h"
 
-#include "OSHLE\ultra_rcp.h"
-#include "OSHLE\ultra_r4300.h"
+#include "OSHLE/ultra_rcp.h"
+#include "OSHLE/ultra_R4300.h"
 
-#include "Interface\MainWindow.h"
+#include "Interface/MainWindow.h"
 
 
 #define RSP_ASSERT_Q( e )			DAEDALUS_ASSERT_Q( e )

@@ -28,24 +28,23 @@
 #include <psppower.h>
 
 
-#include "Debug\DBGConsole.h"
-#include "Debug\Debug.h"
-#include "Interface\RomDB.h"
-#include "Core\RomSettings.h"
-#include "Core\Memory.h"
-#include "Core\CPU.h"
-#include "Core\PIF.h"
-#include "Input\InputManager.h"
-#include "Utility\Profiler.h"
+#include "Debug/DBGConsole.h"
+#include "Interface/RomDB.h"
+#include "Core/RomSettings.h"
+#include "Core/Memory.h"
+#include "Core/CPU.h"
+#include "Core/PIF.h"
+#include "Input/InputManager.h"
+#include "Utility/Profiler.h"
 #include "DaedTiming.h"
 #include "DaedIO.h"
 
-#include "SysPSP\UI\UIContext.h"
-#include "SysPSP\UI\MainMenuScreen.h"
-#include "PSPGraphics\VideoMemoryManager.h"
-#include "PSPGraphics\GraphicsContext.h"
-#include "PSPGraphics\DrawText.h"
-#include "PSPGraphics\DaedalusGraphics.h"
+#include "SysPSP/UI/UIContext.h"
+#include "SysPSP/UI/MainMenuScreen.h"
+#include "PSPGraphics/VideoMemoryManager.h"
+#include "PSPGraphics/GraphicsContext.h"
+#include "PSPGraphics/DrawText.h"
+#include "PSPGraphics/DaedalusGraphics.h"
 
 #include <stdarg.h>
 
@@ -479,7 +478,7 @@ bool	gShowProfilerResults = false;
 #ifdef DAEDALUS_DEBUG_DISPLAYLIST
 static bool	gShowTextureCacheUsage = false;
 extern bool gDebugDisplayList;
-#include "PSPGraphics\DLParser.h"
+#include "PSPGraphics/DLParser.h"
 #endif
 
 extern bool gUseVFPUTnL;

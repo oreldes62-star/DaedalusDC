@@ -31,24 +31,24 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "DebugPaneCP0Dis.h"
 #include "DebugPaneCP2Dis.h"
 
-#include "Core\Registers.h"	// For RegNames
-#include "Core\CPU.h"
-#include "Core\Interrupt.h"
-#include "Core\RSP.h"
-#include "Core\RSP_HLE.h"
-#include "Core\R4300.h"
-#include "Core\PIF.h"
+#include "Core/Registers.h"	// For RegNames
+#include "Core/CPU.h"
+#include "Core/Interrupt.h"
+#include "Core/RSP.h"
+#include "Core/RSP_HLE.h"
+#include "Core/R4300.h"
+#include "Core/PIF.h"
 
-#include "OSHLE\Patch.h"		// To get patch names
-#include "OSHLE\ultra_r4300.h"
+#include "OSHLE/patch.h"		// To get patch names
+#include "OSHLE/ultra_R4300.h"
 
-#include "Interface\MainWindow.h"
+#include "Interface/MainWindow.h"
 
-#include "Utility\Profiler.h"
-#include "Utility\PrintOpCode.h"
+#include "Utility/Profiler.h"
+#include "Utility/PrintOpCode.h"
 
-#include "Plugins\GraphicsPlugin.h"
-#include "Plugins\DaedalusGraphics.h"
+#include "Plugins/GraphicsPlugin.h"
+#include "Plugins/DaedalusGraphics.h"
 
 #include <map>
 

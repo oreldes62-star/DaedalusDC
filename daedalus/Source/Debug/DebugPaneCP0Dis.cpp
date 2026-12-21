@@ -19,17 +19,17 @@
 */
 
 
-#include "StdAfx.h"
+#include "stdafx.h"
 #include "DebugPaneCP0Dis.h"
 
-#include "Core\Memory.h"
-#include "Core\CPU.h"
-#include "Core\Registers.h"
-#include "Core\R4300_Regs.h"
+#include "Core/Memory.h"
+#include "Core/CPU.h"
+#include "Core/Registers.h"
+#include "Core/R4300_Regs.h"
 
-#include "OSHLE\Patch.h"
+#include "OSHLE/patch.h"
 
-#include "Utility\PrintOpCode.h"
+#include "Utility/PrintOpCode.h"
 
 
 //*****************************************************************************

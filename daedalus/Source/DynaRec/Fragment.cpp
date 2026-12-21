@@ -39,7 +39,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Utility/Synchroniser.h"
 #include "Utility/Profiler.h"
 
-#include "oshle/ultra_R4300.h"
+#include "OSHLE/ultra_R4300.h"
 
 //#define IMMEDIATE_COUNTER_UPDATE
 

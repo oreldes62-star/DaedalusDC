@@ -18,9 +18,9 @@
 
 */
 
-#include "StdAfx.h"
+#include "stdafx.h"
 
-#include "Core\ROM.h"
+#include "Core/ROM.h"
 
 #include "RomDB.h"
 

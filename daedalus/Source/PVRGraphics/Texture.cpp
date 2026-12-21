@@ -23,7 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "NativeTexture.h"
 #include "DaedMathUtil.h"
 
-#include "Debug\DBGConsole.h"
+#include "Debug/DBGConsole.h"
 
 //*****************************************************************************
 //
@@ -194,8 +194,8 @@ void ITexture::EndUpdate(DrawInfo *di)
             int size = mWidth * mHeight;
 	        int min = MIN(mCorrectedWidth, mCorrectedHeight);
 	        int mask = min - 1;
-    		uint16* pixels = (uint16 *)mpTexels;
-    		uint16* vtex = (uint16*)mpTexture->GetData();
+    		uint16_t* pixels = (uint16_t *)mpTexels;
+    		uint16_t* vtex = (uint16_t*)mpTexture->GetData();
     		for(int y=0; y<mHeight; y++)
     			for(int x=0; x<mCorrectedWidth; x++)
     				vtex[TWIDOUT(x&mask,y&mask) + (x/min + y/min)*min*min] = pixels[(y*mWidth+x) % size];

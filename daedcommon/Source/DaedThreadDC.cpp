@@ -35,9 +35,10 @@ static DaedThread	PFunction;
 //*****************************************************************************
 //	The real thread is passed in as an argument. We call it and return the result
 //*****************************************************************************
-static void StartThreadFunc(void *argp)
+static void * StartThreadFunc(void *argp)
 {
     ((DaedThread)argp)();
+    return NULL;
 }
 
 s32		CreateThread( DaedThread p_function, bool start_on_creation )
@@ -45,7 +46,7 @@ s32		CreateThread( DaedThread p_function, bool start_on_creation )
     // Nächsten freien ThreadHandle suchen
     int i = 0;
     for(i = 0; i < MAX_NUM_THREADS; i++)
-        if(g_pThreadHandle == NULL)
+        if(g_pThreadHandle[i] == NULL)
             break;
 
     // Überprüfen, ob ein freier ThreadHandle gefunden wurde
@@ -53,7 +54,7 @@ s32		CreateThread( DaedThread p_function, bool start_on_creation )
         return -1;
         
     // ThreadHandle reservieren und Thread erstellen
-    g_pThreadHandle[i] = thd_create(StartThreadFunc, (void *)p_function);
+    g_pThreadHandle[i] = thd_create(false, StartThreadFunc, (void *)p_function);
     return i;
 }
 
@@ -80,7 +81,7 @@ void	ReleaseThreadHandle( s32 handle )
 bool	WaitForThreadTermination( s32 handle, s32 timeout )
 {
     // Timeouts not supported - simple wait
-    thd_wait(g_pThreadHandle[handle]);
+    thd_join(g_pThreadHandle[handle], NULL);
     g_pThreadHandle[handle] = NULL;
 
 	// XXXX

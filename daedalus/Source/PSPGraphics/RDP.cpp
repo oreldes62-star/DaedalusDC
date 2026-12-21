@@ -18,16 +18,16 @@
 
 */
 
-#include "StdAfx.h"
+#include "stdafx.h"
 #include "RDP.h"
 
 #include "DLParser.h"
 
 #include "DebugDisplayList.h"
-#include "Debug\DBGConsole.h"
+#include "Debug/DBGConsole.h"
 
 #include "ultra_gbi.h"
-#include "Core\Memory.h"
+#include "Core/Memory.h"
 
 
 extern SetImgInfo g_TI;
