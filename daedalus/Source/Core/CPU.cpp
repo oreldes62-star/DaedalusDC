@@ -167,6 +167,7 @@ static u32			gCurrentVITimeSample( 0 );
 static f32			gCurrentRate( 0.0f );
 static u32			gVerticalInterrupts( 0 );
 f32					gStatVIs( 0.0f );
+extern u32			gStatGfxUs, gStatWaitUs;
 f32					gStatFPS( 0.0f );
 static f32			gTvRefreshFrequency( 1.0f / 60.0f );
 static u32			VI_INTR_CYCLES( 625000 );
@@ -915,7 +916,8 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					f32 k = 1000.0f / f32( u32( now - stat_t0 ) );
 					gStatVIs = f32( gVerticalInterrupts - stat_vi ) * k;
 					gStatFPS = f32( gRDPFrame - stat_dl ) * k;
-					dbgio_printf( "[STAT] VI/s=%.2f FPS=%.2f PC=%08x\n", gStatVIs, gStatFPS, (unsigned)gCPUState.CurrentPC );
+					dbgio_printf( "[STAT] VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums PC=%08x\n", gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, (unsigned)gCPUState.CurrentPC );
+					gStatGfxUs = gStatWaitUs = 0;
 #ifdef DC_BENCH
 					dbgio_printf( "[CHK] n=%lu acc=%08lx\n", (unsigned long)g_pu32RamBase[0x300004/4], (unsigned long)g_pu32RamBase[0x300008/4] );
 #endif

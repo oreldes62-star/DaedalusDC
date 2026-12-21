@@ -88,7 +88,9 @@ template<> bool CSingleton< PVRRenderer >::Create()
 void PVRRenderer::BeginScene()
 {
     // Szene beginnen
+    extern u32 gStatWaitUs; u64 t0 = timer_us_gettime64();
     pvr_wait_ready();
+    gStatWaitUs += u32( timer_us_gettime64() - t0 );
     pvr_scene_begin();
 
 	// VertexBuffer für transparente Vertices zurücksetzen

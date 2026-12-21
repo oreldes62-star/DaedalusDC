@@ -46,6 +46,7 @@ static bool gDropAllTextures = false;
  bool gDebugDisplayList = false;
 
 CCritSect g_CritialSection;
+u32 gStatGfxUs = 0, gStatWaitUs = 0;
 
 /******************************************************************
   Function: InitiateGFX
@@ -127,7 +128,9 @@ void PSPGraphics_ProcessDisplayList(void)
 	else
 #endif
 	{
+		extern u32 gStatGfxUs; u64 t0 = timer_us_gettime64();
 		DLParser_Process();
+		gStatGfxUs += u32( timer_us_gettime64() - t0 );
 	}
 
 	g_CritialSection.Unlock();
