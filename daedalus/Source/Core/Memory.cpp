@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // Various stuff to map an address onto the correct memory region
 
 #include "stdafx.h"
+#include <malloc.h>
 #include "Memory.h"
 
 #include "CPU.h"
@@ -332,7 +333,15 @@ bool Memory_Init()
 		// Skip zero sized areas. An example of this is the cart rom
 		if(region_size > 0)
 		{
+#ifdef DAEDALUS_DC
+			// Le chemin rapide de ReadAddress()/WriteAddress() exige un pointeur "positif".
+			// Or malloc rend une adresse P1 (0x8C......), negative : chaque acces memoire
+			// retombait sur l'appel de fonction. La zone P0 (0x0C......) designe la meme RAM,
+			// avec le meme cache, et convient au test de signe.
+			g_pMemoryBuffers[m] = (void *)( reinterpret_cast< u32 >( memalign( 32, region_size ) ) & 0x1FFFFFFF );
+#else
 			g_pMemoryBuffers[m] = new u8[region_size];
+#endif
 			//g_pMemoryBuffers[m] = Memory_AllocRegion(region_size);
 			
 			if(g_pMemoryBuffers[m] == NULL)
@@ -382,7 +391,11 @@ void Memory_Fini(void)
 	{
 		if(g_pMemoryBuffers[m] != NULL)
 		{
+#ifdef DAEDALUS_DC
+			free( (void *)( reinterpret_cast< u32 >( g_pMemoryBuffers[m] ) | 0x80000000 ) );
+#else
 			delete [] (u8*)(g_pMemoryBuffers[m]);
+#endif
 			g_pMemoryBuffers[m] = NULL;
 		}
 	}
@@ -717,6 +730,9 @@ void Memory_InitTables()
 	if(RomBuffer::IsRomLoaded() && RomBuffer::IsRomAddressFixed())
 	{
 		const void *	p_rom_address( RomBuffer::GetFixedRomBaseAddress() );
+#ifdef DAEDALUS_DC
+		p_rom_address = (const void *)( reinterpret_cast< u32 >( p_rom_address ) & 0x1FFFFFFF );
+#endif
 		u32				rom_size( RomBuffer::GetRomSize() );
 
 		Memory_InitTables_ROM_PointerTable( p_rom_address, rom_size, PI_DOM1_ADDR1, PI_DOM2_ADDR2 );
