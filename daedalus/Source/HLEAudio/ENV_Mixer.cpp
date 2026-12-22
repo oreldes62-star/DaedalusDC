@@ -97,52 +97,36 @@ void ENVMIXER2(AudioHLECommand command) {
     gEnv_t3 = 0;
   }
 
-  while (count > 0) {
-    int temp;
-    for (int x = 0; x < 0x8; x++) {
-      vec9 = (s16)(((s32)buffs3[x ^ 1] * (u32)env[0]) >> 0x10) ^ v2[0];
-      vec10 = (s16)(((s32)buffs3[x ^ 1] * (u32)env[2]) >> 0x10) ^ v2[1];
-      temp = bufft6[x ^ 1] + vec9;
-      bufft6[x ^ 1] = Saturate<s16>(temp);
-      temp = bufft7[x ^ 1] + vec10;
-      bufft7[x ^ 1] = Saturate<s16>(temp);
-      vec9 = (s16)(((s32)vec9 * (u32)env[4]) >> 0x10) ^ v2[2];
-      vec10 = (s16)(((s32)vec10 * (u32)env[4]) >> 0x10) ^ v2[3];
-      if (command.cmd0 & 0x10) {
-        temp = buffs0[x ^ 1] + vec10;
-        buffs0[x ^ 1] = Saturate<s16>(temp);
-        temp = buffs1[x ^ 1] + vec9;
-        buffs1[x ^ 1] = Saturate<s16>(temp);
-      } else {
-        temp = buffs0[x ^ 1] + vec9;
-        buffs0[x ^ 1] = Saturate<s16>(temp);
-        temp = buffs1[x ^ 1] + vec10;
-        buffs1[x ^ 1] = Saturate<s16>(temp);
-      }
-    }
+  // Version rapide : destinations choisies une fois, saturation sans appel,
+  // meme ordre d'ecriture que l'original (x^1). Resultat identique bit a bit.
+  const bool swap01 = (command.cmd0 & 0x10) != 0;
+  const s32 x0 = v2[0], x1 = v2[1], x2 = v2[2], x3 = v2[3];
+  const int groups = isMKABI ? 1 : 2;
 
-    if (!isMKABI)
-      for (int x = 0x8; x < 0x10; x++) {
-        vec9 = (s16)(((s32)buffs3[x ^ 1] * (u32)env[1]) >> 0x10) ^ v2[0];
-        vec10 = (s16)(((s32)buffs3[x ^ 1] * (u32)env[3]) >> 0x10) ^ v2[1];
-        temp = bufft6[x ^ 1] + vec9;
-        bufft6[x ^ 1] = Saturate<s16>(temp);
-        temp = bufft7[x ^ 1] + vec10;
-        bufft7[x ^ 1] = Saturate<s16>(temp);
-        vec9 = (s16)(((s32)vec9 * (u32)env[5]) >> 0x10) ^ v2[2];
-        vec10 = (s16)(((s32)vec10 * (u32)env[5]) >> 0x10) ^ v2[3];
-        if (command.cmd0 & 0x10) {
-          temp = buffs0[x ^ 1] + vec10;
-          buffs0[x ^ 1] = Saturate<s16>(temp);
-          temp = buffs1[x ^ 1] + vec9;
-          buffs1[x ^ 1] = Saturate<s16>(temp);
+  while (count > 0) {
+    for (int g = 0; g < groups; g++) {
+      const s32 ea = env[g], eb = env[2 + g], ec = env[4 + g];
+      const int base = g * 8;
+      for (int x = base; x < base + 8; x++) {
+        const int i = x ^ 1;
+        const s32 in = buffs3[i];
+        s32 v9 = (s16)((in * ea) >> 16) ^ x0;
+        s32 v10 = (s16)((in * eb) >> 16) ^ x1;
+        s32 t;
+        t = bufft6[i] + v9;  bufft6[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
+        t = bufft7[i] + v10; bufft7[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
+        v9 = (s16)(((s32)(s16)v9 * ec) >> 16) ^ x2;
+        v10 = (s16)(((s32)(s16)v10 * ec) >> 16) ^ x3;
+        // ordre original : buffs0 puis buffs1
+        if (!swap01) {
+          t = buffs0[i] + (s16)v9;  buffs0[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
+          t = buffs1[i] + (s16)v10; buffs1[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
         } else {
-          temp = buffs0[x ^ 1] + vec9;
-          buffs0[x ^ 1] = Saturate<s16>(temp);
-          temp = buffs1[x ^ 1] + vec10;
-          buffs1[x ^ 1] = Saturate<s16>(temp);
+          t = buffs0[i] + (s16)v10; buffs0[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
+          t = buffs1[i] + (s16)v9;  buffs1[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
         }
       }
+    }
     bufft6 += adder;
     bufft7 += adder;
     buffs0 += adder;

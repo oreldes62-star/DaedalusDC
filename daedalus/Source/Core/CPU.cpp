@@ -903,6 +903,7 @@ void CPU_EnableBreakPoint( u32 address, bool enable )
 //*****************************************************************************
 //
 //*****************************************************************************
+u32 gSleepUs = 0;
 static void CPU_HANDLE_COUNT_INTERRUPT()
 {
 	CPUEvent * pEvent = gpFirstCPUEvent;
@@ -946,7 +947,7 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 				s64 d = s64( gNextVIUs - t );
 				if( gNextVIUs == 0 || d > 100000 ) gNextVIUs = t;
 #ifndef DC_BENCH
-				else if( d > 0 ) { while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = timer_us_gettime64(); } while( timer_us_gettime64() < gNextVIUs ) ; t = gNextVIUs; }
+				else if( d > 0 ) { u64 t0 = t; while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = timer_us_gettime64(); } while( timer_us_gettime64() < gNextVIUs ) ; t = gNextVIUs; gSleepUs += u32( t - t0 ); }
 #endif
 				// En retard : on garde une avance de 100 ms a rattraper, pour ne pas
 				// attendre sur les images legeres alors que la moyenne est trop lente
@@ -973,7 +974,10 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					gStatFPS = f32( gRDPFrame - stat_dl ) * k;
 					extern u32 gStatAudUs;
 #if defined(DC_BENCH) || defined(DC_STAT)
-					{ extern u32 gRomChunkReads; dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums AUD=%lums ROM=%lu PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, gStatAudUs / 1000, gRomChunkReads, (unsigned)gCPUState.CurrentPC ); gRomChunkReads = 0; }
+					{ extern u32 gRomChunkReads; dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums AUD=%lums ROM=%lu SLP=%lums PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, gStatAudUs / 1000, gRomChunkReads, gSleepUs / 1000, (unsigned)gCPUState.CurrentPC ); gRomChunkReads = 0; gSleepUs = 0; }
+#ifdef DC_AUDPROF
+					{ extern void Audio_ProfDump(); Audio_ProfDump(); }
+#endif
 #ifdef DC_PCDUMP
 					{ u32 pc = gCPUState.CurrentPC & 0x7ffffc;
 #ifdef DC_PCADDR

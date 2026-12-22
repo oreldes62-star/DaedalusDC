@@ -113,6 +113,16 @@ inline void Audio_Ucode_Detect(OSTask *pTask) {
 //*****************************************************************************
 //
 //*****************************************************************************
+#ifdef DC_AUDPROF
+#include <arch/timer.h>
+#include <kos/dbgio.h>
+u64 gAudCmdNs[32]; u32 gAudCmdN[32];
+void Audio_ProfDump()
+{
+  for( int i = 0; i < 32; i++ ) if( gAudCmdN[i] ) dbgio_printf( "AUDP %02x n=%lu ms=%lu\n", i, (unsigned long)gAudCmdN[i], (unsigned long)( gAudCmdNs[i] / 1000000 ) );
+  memset( gAudCmdNs, 0, sizeof( gAudCmdNs ) ); memset( gAudCmdN, 0, sizeof( gAudCmdN ) );
+}
+#endif
 void Audio_Ucode() {
 #ifdef DAEDALUS_PROFILE
   DAEDALUS_PROFILE("HLEMain::Audio_Ucode");
@@ -136,7 +146,13 @@ void Audio_Ucode() {
     command.cmd0 = *p_alist++;
     command.cmd1 = *p_alist++;
 
+#ifdef DC_AUDPROF
+    { extern u64 gAudCmdNs[32]; extern u32 gAudCmdN[32]; u64 t0 = timer_ns_gettime64();
+      ABI[command.cmd](command);
+      gAudCmdNs[command.cmd & 31] += timer_ns_gettime64() - t0; gAudCmdN[command.cmd & 31]++; }
+#else
     ABI[command.cmd](command);
+#endif
 
     --ucode_size;
 

@@ -26,7 +26,7 @@ FLAGS += $(EXTRA)
 $B/DaedalusDC.elf: $(OBJS)
 	kos-c++ -o $@ $(OBJS) $(LDEXTRA) $(LIBS)
 	$(KOS_SIZE) $@
-$B/$S/HLEAudio/%.o: FLAGS += -I$S/HLEAudio/compat
+$B/$S/HLEAudio/%.o: FLAGS += -I$S/HLEAudio/compat -O3 -funroll-loops
 $B/$S/Core/StateDC.o: FLAGS += -I$S/HLEAudio/compat
 $B/frontend/%.o: FLAGS += -Ifrontend
 $B/frontend/utils.o: frontend/utils.c

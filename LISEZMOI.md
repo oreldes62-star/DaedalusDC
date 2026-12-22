@@ -1,4 +1,4 @@
-# DaedalusDC, version de travail 6
+# DaedalusDC, version de travail 7
 
 Emulateur Nintendo 64 pour Dreamcast. Base : DaedalusDC R8 de Simpson474 (2008),
 d'apres Daedalus PSP de StrmnNrmn. Son HLE d'Azimer / StrmnNrmn (DaedalusX64).
@@ -31,8 +31,9 @@ Mettre ses ROMs (.z64 .v64 .n64) dans `disque/roms`, puis :
   Mario Kart 64 et Pokemon Stadium, versions europeennes). Pas encore sur une vraie console.
 - Pokemon Stadium ne demarre pas encore : ecran noir, il attend une reponse d'un
   peripherique au tout debut (non identifie).
-- Smash Bros. : textures de certains personnages fausses, plateau de la table de
-  l'intro sans son damier.
+- Smash Bros. : plateau de la table de l'intro sans son damier.
+- Zelda tourne a environ 75-90 % de la vitesse dans l'intro ; le son (environ 30 %
+  du temps de calcul) hache quand le jeu ralentit.
 - La tete de Mario de l'ecran titre tourne a environ 70 % de la vitesse : le son y hache.
   En jeu (chateau, eau) : environ 100 %.
 - La carte SD et le Controller Pak n'ont pas pu etre testes.
@@ -55,6 +56,14 @@ KallistiOS (gcc 14) avec libparallax, libkmg, libvorbis, libogg et zlib (kos-por
   de 4 blocs, et cache qui prend toute la memoire libre (environ 4,5 Mo au lieu de 2).
   Zelda arrive au titre en quelques secondes au lieu d'environ 50.
 - Son : melangeur ENVMIXER3 rapide quand le volume ne change pas (resultat identique)
+
+## Nouveautes de la version 7
+- Textures : repetition et miroir selon le masque N64 (visage de Pikachu, fourrure
+  de Donkey Kong...) ; une tuile qui commence au milieu d'un bloc charge en TMEM
+  retrouve la bonne adresse en memoire
+- Surfaces opaques anticrenelees (sans force_bl) traitees comme opaques : les
+  personnages de Smash Bros. ne passent plus dans la liste translucide (Fox, Samus)
+- Son : mixeurs compiles en -O3 (ADPCM et reechantillonnage un peu plus rapides)
 
 ## Nouveautes de la version 6
 - Zelda : l'image ne se retourne plus. Les calculs en double precision du jeu
