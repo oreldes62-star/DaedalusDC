@@ -41,6 +41,7 @@ class ITexture : public CTexture
 #ifdef LIBPNG_SUPPORT
 		bool					DumpImageAsPNG(const char * filename, u32 width, u32 height);
 #endif
+		virtual	void *			GetTexels()						{ return mpTexels; }
 		virtual	u32				GetWidth() const				{ return mCorrectedWidth; }
 		virtual	u32				GetHeight() const				{ return mCorrectedHeight; }
 		
@@ -233,9 +234,17 @@ void ITexture::EndUpdate(DrawInfo *di)
     		uint16_t* vtex = (uint16_t*)mpTexture->GetData();
     		// Le remplissage jusqu'a la puissance de 2 repete le dernier texel : le
     		// filtrage bilineaire ne va plus chercher du vide au bord (lignes entre les bandes)
-    		for(int y=0; y<mCorrectedHeight; y++)
-    			for(int x=0; x<mCorrectedWidth; x++)
-    				vtex[TWIDOUT(x&mask,y&mask) + (x/min + y/min)*min*min] = pixels[(y<mHeight?y:mHeight-1)*mWidth+(x<mWidth?x:mWidth-1)];
+    		static u32 sTw[1024]; static bool sTwInit;
+    		if( !sTwInit ) { for( int i = 0; i < 1024; i++ ) sTw[i] = TWIDTAB(i); sTwInit = true; }
+    		int lmin = 0; while( ( 1 << lmin ) < min ) lmin++;
+    		for(int y=0; y<(int)mCorrectedHeight; y++)
+    		{
+    			const uint16_t * src = pixels + (y<(int)mHeight?y:(int)mHeight-1)*mWidth;
+    			const u32 ty = sTw[y&mask] + ( (u32)( y >> lmin ) << ( 2*lmin ) );
+    			const int wl = (int)mWidth - 1;
+    			for(int x=0; x<(int)mCorrectedWidth; x++)
+    				vtex[ ty + ( sTw[x&mask] << 1 ) + ( (u32)( x >> lmin ) << ( 2*lmin ) ) ] = src[ x < wl ? x : wl ];
+    		}
         }
         else
         {

@@ -47,6 +47,7 @@ class CTexture : public daedalus::CRefCounted
 		virtual CNativeTexture *	GetTexture() = 0;
 		virtual CNativeTexture *	GetRecolouredTexture( u32 mask, u32 colour ) = 0;				// Returns a texture with the RGB channels set to the specified colour (alpha remains the same)
 
+		virtual	void *			GetTexels() = 0;
 		virtual	u32			GetWidth() const = 0;
 		virtual	u32			GetHeight() const = 0;
 		

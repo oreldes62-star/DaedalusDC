@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "stdafx.h"
 #include <kos/dbgio.h>
+#include <arch/timer.h>
 
 //#include "memory.h"
 #include "TextureCache.h"
@@ -550,7 +551,13 @@ TextureEntry * ITextureCache::CreateEntry(const TextureInfo * pti)
 		if (p_entry == NULL)
 			return NULL;
 		
+#ifdef DC_GFXPROF
+		{ extern u64 gGfxProfNs[8]; u64 t0 = timer_ns_gettime64();
 		p_entry->pTexture = CTexture::Create(pti->Width, pti->Height);
+		gGfxProfNs[7] += timer_ns_gettime64() - t0; }
+#else
+		p_entry->pTexture = CTexture::Create(pti->Width, pti->Height);
+#endif
 
 		// Ignore failure for now. This prevents us trying to recreate
 		// the texture each frame, which would really slow things down
@@ -648,6 +655,9 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 	{
 		// We need to create a new entry, and add it to the hash table.
 		p_entry = CreateEntry(pti);
+#ifdef DC_GFXPROF
+		{ extern u32 gGfxProfCnt[8]; gGfxProfCnt[0]++; static u32 sN; if( sN++ < 40 ) dbgio_printf( "TEXNEW f%d s%d %lux%lu @%08lx p%lu m%d,%d\n", pti->GetFormat(), pti->GetSize(), pti->Width, pti->Height, pti->Address, pti->Pitch, pti->MaskS, pti->MaskT ); }
+#endif
 		if (p_entry == NULL)
 			return NULL;
 
@@ -689,7 +699,24 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 	if (p_entry->pTexture != NULL)
 	{
 		DAEDALUS_PROFILE( "Texture Conversion" );
-		DecompressTexture(p_entry);		
+#ifdef DC_TEXDUMP
+		{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount();
+		  DecompressTexture(p_entry);
+		  const TextureInfo & ti = p_entry->GetTextureInfo();
+		  if( vi + 400 >= DC_TEXDUMP && ti.Width * ti.Height <= 4096 && ti.GetFormat() == 2 ) {
+		    u16 * px = (u16 *)p_entry->pTexture->GetTexels();
+		    dbgio_printf( "TXD %08lx %lu %lu\n", ti.Address, ti.Width, ti.Height );
+		    for( u32 i = 0; i < ti.Width * ti.Height; i += 32 ) { char b[200]; char * q = b; for( u32 j = 0; j < 32 && i + j < ti.Width * ti.Height; j++ ) q += sprintf( q, "%04x", px[i+j] ); dbgio_printf( "TXL %s\n", b ); } } }
+#endif
+#ifdef DC_GFXPROF
+		{ extern u32 gGfxProfCnt[8]; gGfxProfCnt[7]++; }
+		{ extern u64 gGfxProfNs[8]; u64 t0 = timer_ns_gettime64();
+		DecompressTexture(p_entry);
+		u64 dt = timer_ns_gettime64() - t0; gGfxProfNs[6] += dt;
+		if( dt > 2000000 ) { const TextureInfo & ti = p_entry->GetTextureInfo(); dbgio_printf( "SLOWTEX %lums f%d s%d %lux%lu tl%d p%lu m%d,%d\n", (unsigned long)( dt / 1000000 ), ti.GetFormat(), ti.GetSize(), ti.Width, ti.Height, ti.GetTLutFormat(), ti.Pitch, ti.MaskS, ti.MaskT ); } }
+#else
+		DecompressTexture(p_entry);
+#endif
 	}
 	
 	return p_entry;

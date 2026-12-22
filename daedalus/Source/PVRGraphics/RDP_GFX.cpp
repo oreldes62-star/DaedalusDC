@@ -1139,7 +1139,7 @@ void RDP_MoveMemViewport(u32 dwAddress)
 	g_Renderer->SetViewport(nLeft, nTop, nRight, nBottom);
 }
 
-#define RDP_NOIMPL_WARN(op) { DBGConsole_Msg(0, op); }
+#define RDP_NOIMPL_WARN(op) {}
 //#define RDP_NOIMPL_WARN 1 ? (void)0 : (void)
 inline void RDP_NOIMPL(LPCTSTR op, u32 dwCmd0, u32 dwCmd1)
 {

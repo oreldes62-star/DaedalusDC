@@ -97,6 +97,7 @@ static inline void Patch12( u16 * b )	{ *b |= ( ( sP - b ) - 2 ) & 0xFFF; }
 
 //--- etat de compilation ---------------------------------------------------------
 static int	sSlot[4], sAge[4], sTick;		// r4-r7
+static u32	sDirty;							// mot bas pas encore ecrit en memoire (ecriture differee)
 static int	sFSlot[8], sFAge[8];			// fr4-fr11
 static u8	sHi[32], sVer[32], sKnown[32];
 static u32	sConst[32];
@@ -104,7 +105,7 @@ static bool	sFpuOk;
 static u32	sPin;
 static u32	sFpuBits;
 
-struct SStub { u16 * at; u32 pc; int n; u8 hi[32]; };
+struct SStub { u16 * at; u32 pc; int n; u8 hi[32]; u32 dirty; int slot[4]; };
 static SStub	sStub[ 64 ];
 static int		sNStub;
 
@@ -120,6 +121,7 @@ static int AllocSlot()
 		if( sSlot[i] < 0 ) { best = i; break; }
 		if( best < 0 || sAge[i] < sAge[best] ) best = i;
 	}
+	if( sDirty & ( 1 << best ) ) { STL( 4 + best, Off( sSlot[best] ), Bank( sSlot[best] ) ); sDirty &= ~( 1 << best ); }
 	sSlot[best] = -1; sAge[best] = ++sTick; sPin |= 1 << best;
 	return best;
 }
@@ -137,26 +139,42 @@ static int Get( int m )		// registre SH4 contenant le mot bas de m
 static int New()	{ return 4 + AllocSlot(); }
 static void Set( int m, int reg, int hi )
 {
-	for( int i = 0; i < 4; i++ ) if( sSlot[i] == m && i != reg - 4 ) sSlot[i] = -1;
-	if( m == 0 ) { sSlot[ reg - 4 ] = -1; return; }
+	for( int i = 0; i < 4; i++ ) if( sSlot[i] == m && i != reg - 4 ) { sSlot[i] = -1; sDirty &= ~( 1 << i ); }
+	if( m == 0 ) { sSlot[ reg - 4 ] = -1; sDirty &= ~( 1 << ( reg - 4 ) ); return; }
 	sSlot[ reg - 4 ] = m; sHi[m] = hi; sVer[m] = 0; sKnown[m] = 0;
-	STL( reg, Off( m ), Bank( m ) );
+	sDirty |= 1 << ( reg - 4 );					// ecrit plus tard (sortie, eviction)
 }
-static void FlushHiReg( int m, u8 * hi, bool cached )
+static void FlushLow()
+{
+	for( int i = 0; i < 4; i++ )
+		if( sDirty & ( 1 << i ) ) STL( 4 + i, Off( sSlot[i] ), Bank( sSlot[i] ) );
+	sDirty = 0;
+}
+// k31 : registre contenant -31 (shad : extension de signe en 1 instruction), ou -1
+static void FlushHiReg( int m, u8 * hi, bool cached, int k31 = -1 )
 {
 	if( hi[m] == HI_SIGN )
 	{
 		int s = -1;
 		if( cached ) for( int i = 0; i < 4; i++ ) if( sSlot[i] == m ) s = 4 + i;
 		if( s >= 0 ) MOV( s, 1 ); else LDL( Off( m ), Bank( m ), 1 );
-		E( 0x4100 ); E( 0x311A );					// shll r1 ; subc r1,r1
+		if( k31 >= 0 ) E( 0x410C | ( k31 << 4 ) );	// shad k31,r1
+		else { E( 0x4100 ); E( 0x311A ); }			// shll r1 ; subc r1,r1
 		STL( 1, Off( m ) + 4, Bank( m ) );
 	}
 	else if( hi[m] == HI_ZERO ) { MOVI( 0, 1 ); STL( 1, Off( m ) + 4, Bank( m ) ); }
 	else return;
 	hi[m] = HI_OK;
 }
-static void FlushHi()	{ for( int m = 1; m < 32; m++ ) FlushHiReg( m, sHi, true ); }
+static void FlushHiAll( u8 * hi, bool cached )
+{
+	int n = 0;
+	for( int m = 1; m < 32; m++ ) if( hi[m] == HI_SIGN ) n++;
+	int k = -1;
+	if( n >= 2 ) { MOVI( -31, 2 ); k = 2; }		// r2 libre aux points de sortie
+	for( int m = 1; m < 32; m++ ) FlushHiReg( m, hi, cached, k );
+}
+static void FlushHi()	{ FlushLow(); FlushHiAll( sHi, true ); }
 static inline bool HiKnown( int m )	{ return m == 0 || sHi[m] != HI_MEM; }
 static void LoadHi( int m, int n )		// mot haut -> r_n (r1 a r3)
 {
@@ -166,6 +184,7 @@ static void LoadHi( int m, int n )		// mot haut -> r_n (r1 a r3)
 }
 static void Forget()
 {
+	sDirty = 0;
 	for( int i = 0; i < 4; i++ ) sSlot[i] = -1;
 	for( int i = 0; i < 8; i++ ) sFSlot[i] = -1;
 }
@@ -209,7 +228,7 @@ static void SlowUnlessT( u32 pc, int n )
 {
 	E( 0x8901 );								// bt +1 instruction apres le nop
 	SStub & s = sStub[ sNStub++ ];
-	s.at = sP; s.pc = pc; s.n = n; memcpy( s.hi, sHi, 32 );
+	s.at = sP; s.pc = pc; s.n = n; memcpy( s.hi, sHi, 32 ); s.dirty = sDirty; memcpy( s.slot, sSlot, sizeof( sSlot ) );
 	E( 0xA000 ); NOP();
 }
 static void EmitStubs()
@@ -219,7 +238,8 @@ static void EmitStubs()
 		PoolCheck( false );
 		SStub & s = sStub[i];
 		Patch12( s.at );
-		for( int m = 1; m < 32; m++ ) FlushHiReg( m, s.hi, false );
+		for( int i = 0; i < 4; i++ ) if( s.dirty & ( 1 << i ) ) STL( 4 + i, Off( s.slot[i] ), Bank( s.slot[i] ) );
+		FlushHiAll( s.hi, false );
 		Lit( s.pc, 4 );
 		Lit( sExit[ s.n < 0 ? K_EVENT : K_INTERP ], 1 );
 		JMP( 1 );
@@ -846,6 +866,14 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 	EmitStubs();
 	Pool();
 	icache_flush_range( (u32)start, (u8 *)sP - (u8 *)start );
+#ifdef DC_JITDUMP
+	if( pc0 == DC_JITDUMP )
+	{
+		dbgio_printf( "JITD mips %08lx n=%d\n", pc0, n );
+		for( int k = 0; k <= n + 1; k++ ) dbgio_printf( "JITM %08lx\n", ip[k] );
+		for( u16 * q = start; q < sP; q++ ) dbgio_printf( "JITC %04x\n", *q );
+	}
+#endif
 	e.code = (u32)start;
 	sAny = true; sBlocks++;
 	return e.code;

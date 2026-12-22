@@ -106,6 +106,10 @@ void	IDebugConsole::UpdateDisplay()
 //*****************************************************************************
 void __cdecl	IDebugConsole::Msg(u32 type, const TCHAR * szFormat, ...)
 {
+#ifndef DC_DBGMSG
+	// Sortie serie bloquante : tres lente, coupee hors deboguage explicite
+	return;
+#endif
 	va_list			va;
 
 	// Format the output

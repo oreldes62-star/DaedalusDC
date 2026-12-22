@@ -34,6 +34,7 @@ PVRRenderer::PVRRenderer():
 
 	m_dwProjectionTop(0),
 	m_dwModelViewTop(0),
+	m_bForcedMVP(false),
 
 	m_bTextureEnable(FALSE),
 	m_bLightingEnable(FALSE),
@@ -295,11 +296,13 @@ void PVRRenderer::ResetMatrices()
 	m_dwModelViewTop = 0;
 	m_mProjection[0] = mat;
 	m_mModelView[0] = mat;
+	m_bForcedMVP = false;
 }
 
 void PVRRenderer::SetProjection(const tMatrix & mat, bool bPush, EMatrixLoadStyle load_style)
 {
 	// Sur le RSP la projection n'a pas de pile : le bit push est ignore
+	m_bForcedMVP = false;
 	if (load_style == MATRIX_LOAD)
 		m_mProjection[m_dwProjectionTop] = mat;
 	else
@@ -309,6 +312,7 @@ void PVRRenderer::SetProjection(const tMatrix & mat, bool bPush, EMatrixLoadStyl
 void PVRRenderer::SetWorldView(const tMatrix & mat, bool bPush, EMatrixLoadStyle load_style)
 {
     // ModelView
+	m_bForcedMVP = false;
 	if (bPush)
 	{
 		if (m_dwModelViewTop >= (DAEDALUS_MATRIX_STACK-1))
@@ -347,12 +351,42 @@ void PVRRenderer::PopProjection()
 {
     if (m_dwProjectionTop > 0)
 		m_dwProjectionTop--;
+	m_bForcedMVP = false;
 }
 
 void PVRRenderer::PopWorldView()
 {
     if (m_dwModelViewTop > 0)
 		m_dwModelViewTop--;
+	m_bForcedMVP = false;
+}
+
+void PVRRenderer::ForceMatrix( const tMatrix & mat )
+{
+	m_mForcedMVP = mat;
+	m_bForcedMVP = true;
+}
+
+// Ecrit une moitie (entiere ou fractionnaire) de deux elements de la MVP, en 16.16
+void PVRRenderer::InsertMatrix( u32 where, u32 num )
+{
+	if( ( where & 3 ) || where > 0x3C ) return;
+	if( !m_bForcedMVP )
+	{
+		m_mForcedMVP = m_mModelView[m_dwModelViewTop] * m_mProjection[m_dwProjectionTop];
+		m_bForcedMVP = true;
+	}
+	const bool frac = where >= 0x20;
+	const u32 k = ( frac ? where - 0x20 : where ) >> 1;
+	for( u32 e = 0; e < 2; e++ )
+	{
+		f32 & v = m_mForcedMVP.m[ ( k + e ) >> 2 ][ ( k + e ) & 3 ];
+		s32 fx = (s32)floorf( v * 65536.0f );
+		const u32 half = e == 0 ? ( num >> 16 ) : ( num & 0xFFFF );
+		if( frac )	fx = ( fx & (s32)0xFFFF0000 ) | half;
+		else		fx = ( fx & 0xFFFF ) | (s32)( half << 16 );
+		v = (f32)fx * ( 1.0f / 65536.0f );
+	}
 }
 
 //*****************************************************************************
@@ -1018,11 +1052,17 @@ void PVRRenderer::SetNewVertexInfo(u32 dwAddress, u32 dwV0, u32 dwNum)
 	if( dwV0 + dwNum > MAX_VERTS ) dwNum = MAX_VERTS - dwV0;
 
 	// Produit ModelView * Projection par l'unite matricielle du SH4 (XMTRX)
-	memcpy( &mvp, &m_mProjection[m_dwProjectionTop], sizeof( matrix_t ) );
 	memcpy( &mv, &m_mModelView[m_dwModelViewTop], sizeof( matrix_t ) );
+	if( m_bForcedMVP )
+		memcpy( &mvp, &m_mForcedMVP, sizeof( matrix_t ) );
+	else
+	{
+		memcpy( &mvp, &m_mProjection[m_dwProjectionTop], sizeof( matrix_t ) );
+		mat_load( &mvp );
+		mat_apply( &mv );
+		mat_store( &mvp );
+	}
 	mat_load( &mvp );
-	mat_apply( &mv );
-	mat_store( &mvp );
 
 	const f32 px = mvp[0][3] + mvp[0][2], py = mvp[1][3] + mvp[1][2];
 	const f32 pz = mvp[2][3] + mvp[2][2], pw = mvp[3][3] + mvp[3][2];

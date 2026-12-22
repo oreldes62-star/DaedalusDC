@@ -181,6 +181,9 @@ public:
 	void				SetWorldView(const tMatrix & mat, bool bPush, EMatrixLoadStyle load_style);
 	void				PopProjection();
 	void				PopWorldView();
+	// Matrice combinee (MVP) forcee par le jeu : G_MV_MATRIX / G_MW_MATRIX
+	void				ForceMatrix( const tMatrix & mat );
+	void				InsertMatrix( u32 where, u32 num );
 	
 	// TextRect stuff
 	bool				TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVector2 & uv0, const tVector2 & uv1 );
@@ -319,6 +322,8 @@ protected:
 	
 	tMatrix m_mProjection[DAEDALUS_MATRIX_STACK];
 	tMatrix m_mModelView[DAEDALUS_MATRIX_STACK];
+	tMatrix m_mForcedMVP;
+	bool    m_bForcedMVP;
 
 	N64VERTEX   m_ucVertexBuffer[1024];
     N64VERTEX   m_ucRectBuffer[6];

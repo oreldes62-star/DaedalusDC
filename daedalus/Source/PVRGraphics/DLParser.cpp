@@ -547,6 +547,14 @@ const TextureInfo & CRDPStateManager::GetTextureInfo( u32 idx ) const
 		}
 		ti.Width = tile_right - tile_left;
 		ti.Height = tile_bottom - tile_top;
+#ifndef DC_NOMASKCLIP
+		// Repetition N64 : la texture se limite au motif (2^masque) et la PowerVR
+		// repete/miroite elle-meme (wrap/flip), au lieu de fabriquer une enorme texture
+		if( rdp_tile.mask_s && rdp_tile.mask_s < 11 && ( 1u << rdp_tile.mask_s ) < ti.Width )
+			ti.Width = 1u << rdp_tile.mask_s;
+		if( rdp_tile.mask_t && rdp_tile.mask_t < 11 && ( 1u << rdp_tile.mask_t ) < ti.Height )
+			ti.Height = 1u << rdp_tile.mask_t;
+#endif
 		ti.Pitch = pitch;
 		ti.MaskS = rdp_tile.mask_s; ti.MaskT = rdp_tile.mask_t;
 		ti.MirrorS = rdp_tile.mirror_s; ti.MirrorT = rdp_tile.mirror_t;
@@ -629,11 +637,14 @@ void CRDPStateManager::EnableTexturing( PVRRenderer * p_renderer, u32 psp_idx, u
 		//
 		const RDP_Tile &		rdp_tile( mTiles[ tile_idx ] );
 
-		if (rdp_tile.clamp_s || rdp_tile.mask_s == 0)		mode_u = PVRRenderer::TAM_CLAMP;
+		// Motif replie (largeur = 2^masque < tuile) : repetition materielle meme si clamp
+		const bool rep_s = rdp_tile.mask_s && rdp_tile.mask_s < 11 && ti.Width == ( 1u << rdp_tile.mask_s ) && ( ( mTileSizes[ tile_idx ].right - mTileSizes[ tile_idx ].left ) / 4 + 1 ) > ti.Width;
+		const bool rep_t = rdp_tile.mask_t && rdp_tile.mask_t < 11 && ti.Height == ( 1u << rdp_tile.mask_t ) && ( ( mTileSizes[ tile_idx ].bottom - mTileSizes[ tile_idx ].top ) / 4 + 1 ) > ti.Height;
+		if ((rdp_tile.clamp_s && !rep_s) || rdp_tile.mask_s == 0)		mode_u = PVRRenderer::TAM_CLAMP;
 		else if (rdp_tile.mirror_s)							mode_u = PVRRenderer::TAM_MIRROR;
 		else												mode_u = PVRRenderer::TAM_WRAP;
 		
-		if (rdp_tile.clamp_t || rdp_tile.mask_t == 0)		mode_v = PVRRenderer::TAM_CLAMP;
+		if ((rdp_tile.clamp_t && !rep_t) || rdp_tile.mask_t == 0)		mode_v = PVRRenderer::TAM_CLAMP;
 		else if (rdp_tile.mirror_t)							mode_v = PVRRenderer::TAM_MIRROR;
 		else												mode_v = PVRRenderer::TAM_WRAP;
 
@@ -1568,7 +1579,16 @@ static void	DLParser_ProcessDList()
 #ifdef DC_DUMPVI
 				{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN ) dbgio_printf( "CMD %08lx %08lx\n", command.cmd0, command.cmd1 ); }
 #endif
+#ifdef DC_GFXPROF
+				{ static u64 sCmdNs[256]; static u32 sCmdN[256]; static u32 sLastVi;
+				  u64 t0 = timer_ns_gettime64();
+				  gInstructionLookup[ command.cmd ]( command );
+				  sCmdNs[ command.cmd ] += timer_ns_gettime64() - t0; sCmdN[ command.cmd ]++;
+				  extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount();
+				  if( vi - sLastVi >= 30 ) { sLastVi = vi; for( int k = 0; k < 4; k++ ) { int b = 0; for( int i = 1; i < 256; i++ ) if( sCmdNs[i] > sCmdNs[b] ) b = i; if( sCmdNs[b] < 20000000 ) break; dbgio_printf( "CMDP vi%lu %02x %lums n%lu\n", vi, b, (unsigned long)( sCmdNs[b] / 1000000 ), sCmdN[b] ); sCmdNs[b] = 0; } memset( sCmdNs, 0, sizeof( sCmdNs ) ); memset( sCmdN, 0, sizeof( sCmdN ) ); } }
+#else
 				gInstructionLookup[ command.cmd ]( command );
+#endif
 			}
 
 	#endif
@@ -1940,7 +1960,7 @@ void RDP_MoveMemViewport(u32 address)
 //*****************************************************************************
 //
 //*****************************************************************************
-#define RDP_NOIMPL_WARN(op) { DBGConsole_Msg(0, op); }
+#define RDP_NOIMPL_WARN(op) {}
 //#define RDP_NOIMPL_WARN 1 ? (void)0 : (void)
 inline void RDP_NOIMPL( LPCTSTR op, u32 cmd0, u32 cmd1 ) 
 {
@@ -1961,6 +1981,9 @@ inline void RDP_NOIMPL( LPCTSTR op, u32 cmd0, u32 cmd1 )
 void DLParser_GBI2_Special1( MicroCodeCommand command )
 {
 	const u32 param = command.cmd0 & 0xff;
+#ifdef DC_D5POP
+	DLParser_PopDL(); return;
+#endif
 	if( gUcodeCombineMtx ) return;
 	DList dl;
 	dl.addr = RDPSegAddr( command.cmd1 );
@@ -2624,8 +2647,7 @@ void DLParser_GBI1_MoveWord( MicroCodeCommand command )
 	switch (dwIndex)
 	{
 	case G_MW_MATRIX:
-		DL_PF("    G_MW_MATRIX");
-		RDP_NOIMPL_WARN("G_MW_MATRIX Not Implemented");
+		mpRenderer->InsertMatrix( dwOffset, command.cmd1 );
 
 		break;
 	case G_MW_NUMLIGHT:
@@ -2774,12 +2796,8 @@ void DLParser_GBI2_MoveWord( MicroCodeCommand command )
 	switch (dwType)
 	{
 	case G_MW_MATRIX:
-		{
-			RDP_NOIMPL_WARN( "G_MW_MATRIX not implemented" );
-#ifdef DC_STAT
-			{ static u32 sN = 0; if( sN++ < 6 ) dbgio_printf( "[DL] MoveWord2 MATRIX %08lx %08lx\n", command.cmd0, command.cmd1 ); }
-#endif
-		}
+		// Ecriture directe dans la matrice combinee (Smash : morphing des personnages, 2D)
+		mpRenderer->InsertMatrix( dwOffset, command.cmd1 );
 		break;
 	case G_MW_NUMLIGHT:
 		{
@@ -2788,7 +2806,8 @@ void DLParser_GBI2_MoveWord( MicroCodeCommand command )
 			// 0x18 = 24 = 0 lights
 			// 0x30 = 48 = 2 lights
 
-			u32 dwNumLights = (command.cmd1/12) - 2;
+			// F3DEX2 : NUML(n) = n*24 (n lumieres directionnelles, l'ambiante suit)
+			u32 dwNumLights = command.cmd1 / 24;
 			DL_PF("     G_MW_NUMLIGHT: %d", dwNumLights);
 
 			g_dwAmbientLight = dwNumLights;
@@ -3098,6 +3117,21 @@ void DLParser_GBI2_MoveMem( MicroCodeCommand command )
 			RDP_MoveMemViewport( address );
 			bHandled = TRUE;
 		}
+		break;
+	case 14:	// G_MV_MATRIX : matrice combinee complete (gSPForceMatrix)
+		if( address + 64 <= MAX_RAM_ADDRESS )
+		{
+			tMatrix mat;
+			for( u32 i = 0; i < 4; i++ )
+				for( u32 j = 0; j < 4; j++ )
+				{
+					s16 hi = *(s16 *)(g_pu8RamBase + ((address+(i<<3)+(j<<1)     )^0x2));
+					u16 lo = *(u16 *)(g_pu8RamBase + ((address+(i<<3)+(j<<1) + 32)^0x2));
+					mat.m[i][j] = ((hi<<16) | lo ) * ( 1.0f / 65536.0f );
+				}
+			mpRenderer->ForceMatrix( mat );
+		}
+		bHandled = TRUE;
 		break;
 	case G_GBI2_MV_LIGHT:
 		{
