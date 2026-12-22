@@ -532,6 +532,12 @@ void PVRRenderer::InitBlendMode()
 		// 0x5f50
         SetAlphaBlendEnable(false);
 	}
+	else if ( !gRDPOtherMode.force_bl )
+	{
+		// Sans force_bl, le RDP ne melange qu'aux bords (anticrenelage) : surface opaque
+		// (ex. 0xc411 : brouillard + AA opaque, personnages de Smash Bros.)
+        SetAlphaBlendEnable(false);
+	}
 	else
 	{
 		SetAlphaBlendFunc(PVR_BLEND_SRCALPHA, PVR_BLEND_INVSRCALPHA);

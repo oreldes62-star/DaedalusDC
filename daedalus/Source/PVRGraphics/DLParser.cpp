@@ -381,18 +381,47 @@ public:
 		}
 	}
 
-	void		LoadBlock( u32 idx, u32 address, u32 pitch, bool swapped )
+	// Derniers chargements en TMEM : une tuile qui commence au milieu d'un bloc
+	// charge (plusieurs textures en un LoadBlock) retrouve son adresse en RDRAM
+	struct LoadRec { u32 tmem, len, address; bool block; };
+	LoadRec		mLoads[ 16 ];
+	u32			mLoadHead;
+	void		RecordLoad( u32 tmem, u32 len, u32 address, bool block )
+	{
+		mLoadHead = ( mLoadHead + 1 ) & 15;
+		LoadRec & r = mLoads[ mLoadHead ];
+		r.tmem = tmem; r.len = len ? len : 1; r.address = address; r.block = block;
+	}
+	bool		FindLoad( u32 tmem, u32 & address, bool & exact ) const
+	{
+		for( u32 i = 0; i < 16; i++ )
+		{
+			const LoadRec & r = mLoads[ ( mLoadHead - i ) & 15 ];
+			if( r.len && tmem >= r.tmem && tmem < r.tmem + r.len )
+			{
+				exact = tmem == r.tmem;
+				if( !exact && !r.block ) return false;
+				address = r.address + ( tmem - r.tmem ) * 8;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void		LoadBlock( u32 idx, u32 address, u32 pitch, bool swapped, u32 tmem_words )
 	{
 		u32	tmem_address( mTiles[ idx ].tmem & 0xfff );
+		RecordLoad( mTiles[ idx ].tmem & 0x1ff, tmem_words, address, true );
 		mLoadAddresses[ tmem_address ] = address;
 		mLoadPitches[ tmem_address ] = pitch;
 		mLoadSwapped[ tmem_address ] = swapped;
 		InvalidateAllTileTextureInfo();		// Can potentially invalidate all texture infos
 	}
 
-	void		LoadTile( u32 idx, u32 address, u32 pitch )
+	void		LoadTile( u32 idx, u32 address, u32 pitch, u32 tmem_words )
 	{
 		u32	tmem_address( mTiles[ idx ].tmem & 0xfff );
+		RecordLoad( mTiles[ idx ].tmem & 0x1ff, tmem_words, address, false );
 		mLoadAddresses[ tmem_address ] = address;
 		mLoadPitches[ tmem_address ] = pitch;
 		InvalidateAllTileTextureInfo();		// Can potentially invalidate all texture infos
@@ -434,6 +463,7 @@ CRDPStateManager::CRDPStateManager()
 ,	mNumReused( 0 )
 ,	mNumLoaded( 0 )
 {
+	memset( mLoads, 0, sizeof( mLoads ) ); mLoadHead = 0;
 	InvalidateAllTileTextureInfo();
 }
 
@@ -455,6 +485,15 @@ const TextureInfo & CRDPStateManager::GetTextureInfo( u32 idx ) const
 		u32						pitch( mLoadPitches[ tmem_address ] );
 
 		bool	swapped = false;
+		{
+			u32 a; bool exact;
+			if( FindLoad( rdp_tile.tmem & 0x1ff, a, exact ) && !exact )
+			{
+				// Tuile au milieu d'un bloc charge : adresse decalee, pitch de bloc
+				address = a;
+				pitch = u32(~0);
+			}
+		}
 		bool	translate_to_origin( false );
 
 		if ( pitch == u32(~0) )
@@ -502,6 +541,8 @@ const TextureInfo & CRDPStateManager::GetTextureInfo( u32 idx ) const
 		ti.Width = tile_right - tile_left;
 		ti.Height = tile_bottom - tile_top;
 		ti.Pitch = pitch;
+		ti.MaskS = rdp_tile.mask_s; ti.MaskT = rdp_tile.mask_t;
+		ti.MirrorS = rdp_tile.mirror_s; ti.MirrorT = rdp_tile.mirror_t;
 		ti.SetTLutFormat( gRDPOtherMode.text_tlut << G_MDSFT_TEXTLUT );
 		ti.SetSwapped( swapped );
 
@@ -558,6 +599,11 @@ void CRDPStateManager::EnableTexturing( PVRRenderer * p_renderer, u32 psp_idx, u
 	const TextureInfo &		ti( GetTextureInfo( tile_idx ) );
 
 	CTexture *				pTexture( GetTexture( tile_idx, ti ) );
+#ifdef DC_DUMPVI
+	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN ) {
+	  const RDP_Tile & t = mTiles[ tile_idx ];
+	  dbgio_printf( "TEX t%lu fmt%d siz%d %dx%d (%d,%d) pitch %ld addr %08lx tmem %03x pal %d tlut %d line %d cms %d cmt %d mask %d,%d\n", tile_idx, ti.GetFormat(), ti.GetSize(), ti.Width, ti.Height, ti.Left, ti.Top, (long)ti.Pitch, ti.Address, t.tmem, t.palette, gRDPOtherMode.text_tlut, t.line, t.clamp_s|(t.mirror_s<<1), t.clamp_t|(t.mirror_t<<1), t.mask_s, t.mask_t ); } }
+#endif
 	if (pTexture != NULL)
 	{	
 		p_renderer->SetTexture( psp_idx, pTexture, ti.Left, ti.Top, ti.Width, ti.Height);
@@ -2694,6 +2740,9 @@ void DLParser_GBI2_MoveWord( MicroCodeCommand command )
 	case G_MW_MATRIX:
 		{
 			RDP_NOIMPL_WARN( "G_MW_MATRIX not implemented" );
+#ifdef DC_STAT
+			{ static u32 sN = 0; if( sN++ < 6 ) dbgio_printf( "[DL] MoveWord2 MATRIX %08lx %08lx\n", command.cmd0, command.cmd1 ); }
+#endif
 		}
 		break;
 	case G_MW_NUMLIGHT:
@@ -3047,6 +3096,9 @@ void DLParser_GBI2_MoveMem( MicroCodeCommand command )
 	if (!bHandled)
 	{
 		DBGConsole_Msg(0, "GBI2 MoveMem: Unknown Type. 0x%08x 0x%08x", command.cmd0, command.cmd1);
+#ifdef DC_STAT
+		{ static u32 sN = 0; if( sN++ < 6 ) dbgio_printf( "[DL] MoveMem2 inconnu %08lx %08lx\n", command.cmd0, command.cmd1 ); }
+#endif
 		u32 * pdwBase = (u32 *)pcBase;
 		
 		for (u32 i = 0; i < 4; i++)
@@ -4203,7 +4255,7 @@ void DLParser_LoadBlock( MicroCodeCommand command )
 	DL_PF("    Tile:%d (%d,%d) %d pixels DXT:0x%04x = %d QWs => %d pixels/line", tile_idx, dwULS, dwULT, dwPixels, dwDXT, quadwords, dwWidth);
 	DL_PF("    Offset: 0x%08x", dwSrcOffset);
 
-	gRDPStateManager.LoadBlock( tile_idx, dwSrcOffset, ~0, swapped );
+	gRDPStateManager.LoadBlock( tile_idx, dwSrcOffset, ~0, swapped, ( ( dwPixels << g_TI.Size ) / 2 + 7 ) / 8 );
 
 	RDP_TileSize tile;
 	tile.cmd0 = command.cmd0;
@@ -4235,7 +4287,7 @@ void DLParser_LoadTile( MicroCodeCommand command )
 	DL_PF("    Tile:%d (%d,%d) -> (%d,%d) [%d x %d]",			tile_idx, dwULS, dwULT, dwLRS, dwLRT, (dwLRS - dwULS)+1, (dwLRT - dwULT)+1);
 	DL_PF("    g_TI.Address + dwOffset: 0x%08x (LoadTile Pitch: %d)",		dwSrcOffset, dwPitch);
 
-	gRDPStateManager.LoadTile( tile_idx, g_TI.Address, dwPitch );
+	gRDPStateManager.LoadTile( tile_idx, g_TI.Address, dwPitch, gRDPStateManager.GetTile( tile_idx ).line * ( dwLRT - dwULT + 1 ) );
 
 	RDP_TileSize tile;
 	tile.cmd0 = command.cmd0;

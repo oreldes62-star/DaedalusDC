@@ -35,6 +35,7 @@ struct TextureInfo
 	u16 Width;
 	u16 Height;
 	u32 Pitch;
+	u8 MaskS, MaskT, MirrorS, MirrorT;		// repetition N64 (masque en bits, miroir)
 
 private:
 	unsigned	Format : 3;		// e.g. RGBA, IA

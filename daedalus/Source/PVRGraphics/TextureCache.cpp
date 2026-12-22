@@ -705,6 +705,11 @@ void ITextureCache::DecompressTexture(TextureEntry * p_entry)
 	const TextureInfo &	texture_info( p_entry->GetTextureInfo() );
 	
 	//void * pSrc = g_pu8RamBase + texture_info.Address;
+	{
+		extern u8 gTexWrap[4];
+		gTexWrap[0] = texture_info.MaskS; gTexWrap[1] = texture_info.MaskT;
+		gTexWrap[2] = texture_info.MirrorS; gTexWrap[3] = texture_info.MirrorT;
+	}
 
 	switch (texture_info.GetFormat())
 	{

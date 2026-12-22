@@ -184,8 +184,43 @@ bool ITexture::StartUpdate(DrawInfo *di)
 //*****************************************************************************
 // Finish updating the texture and copy the memory to the native surface
 //*****************************************************************************
+// Repetition / miroir N64 selon le masque de la tuile (fixe avant la conversion)
+u8 gTexWrap[4];
+
+static void ApplyTexWrap( u16 * px, u32 w, u32 h )
+{
+	u32 ms = gTexWrap[0], mt = gTexWrap[1];
+	if( ms && ms < 11 && ( 1u << ms ) < w )
+	{
+		u32 m = 1u << ms;
+		for( u32 y = 0; y < h; y++ )
+		{
+			u16 * row = px + y * w;
+			for( u32 x = m; x < w; x++ )
+			{
+				u32 xx = x & ( m - 1 );
+				if( gTexWrap[2] && ( ( x >> ms ) & 1 ) ) xx = m - 1 - xx;
+				row[x] = row[xx];
+			}
+		}
+	}
+	if( mt && mt < 11 && ( 1u << mt ) < h )
+	{
+		u32 m = 1u << mt;
+		for( u32 y = m; y < h; y++ )
+		{
+			u32 yy = y & ( m - 1 );
+			if( gTexWrap[3] && ( ( y >> mt ) & 1 ) ) yy = m - 1 - yy;
+			memcpy( px + y * w, px + yy * w, w * 2 );
+		}
+	}
+	gTexWrap[0] = gTexWrap[1] = 0;
+}
+
 void ITexture::EndUpdate(DrawInfo *di)
 {
+	if (mpTexels != NULL)
+		ApplyTexWrap( (u16 *)mpTexels, mWidth, mHeight );
 	if (mpTexture != NULL)
 	{
         if(mWidth != mCorrectedWidth || mHeight != mCorrectedHeight)
