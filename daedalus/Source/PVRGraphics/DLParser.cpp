@@ -746,6 +746,9 @@ static void DLParser_GBI0_Vtx( MicroCodeCommand command );
 static void DLParser_GBI0_Tri2( MicroCodeCommand command );
 
 static void DLParser_Nothing( MicroCodeCommand command );
+void DLParser_GBI2_Special1( MicroCodeCommand command );
+void DLParser_GBI2_SpecialNop( MicroCodeCommand command );
+static bool gUcodeCombineMtx = false;
 static void DLParser_GBI1_SpNoop( MicroCodeCommand command );
 static void DLParser_GBI1_Mtx( MicroCodeCommand command );
 static void DLParser_MtxDKR( MicroCodeCommand command );
@@ -1302,6 +1305,9 @@ void DLParser_SetuCode( u32 ucode )
 		SetCommand( G_GBI2_SETOTHERMODE_L	, DLParser_GBI2_SetOtherModeL );
 		SetCommand( G_GBI2_RDPHALF_1		, DLParser_GBI2_RDPHalf_1 );
 		SetCommand( G_GBI2_SPNOOP			, DLParser_GBI2_SpNoop );
+		SetCommand( 0xD5					, DLParser_GBI2_Special1 );
+		SetCommand( 0xD4					, DLParser_GBI2_SpecialNop );
+		SetCommand( 0xD3					, DLParser_GBI2_SpecialNop );
 		SetCommand( G_GBI2_ENDDL			, DLParser_GBI2_EndDL );
 		SetCommand( G_GBI2_DL				, DLParser_GBI2_DL );
 		SetCommand( G_GBI2_LOAD_UCODE		, DLParser_GBI2_LoadUCode );
@@ -1471,6 +1477,8 @@ static void	DLParser_InitMicrocode( const OSTask * pTask )
 
 	if ( strcmp( str, gLastMicrocodeString ) != 0 )
 	{
+		// F3DEX2 version "x.xxH" : G_SPECIAL_1 (0xD5) recombine les matrices (cf. GLideN64)
+		{ const CHAR * v = strstr( str, " 2.0" ); gUcodeCombineMtx = v && v[4] && v[5] == 'H'; }
 		u32 size = pTask->t.ucode_data_size;
 		base = (u32)pTask->t.ucode & 0x1fffffff;
 
@@ -1946,6 +1954,21 @@ inline void RDP_NOIMPL( LPCTSTR op, u32 cmd0, u32 cmd1 )
 //
 //*****************************************************************************
 //Nintro64 uses Sprite2d 
+//*****************************************************************************
+// F3DEX2 G_SPECIAL_1 (0xD5) : recombinaison des matrices (microcodes "H", deja
+// faite a chaque chargement de sommets ici) ou appel de liste limite a N commandes
+//*****************************************************************************
+void DLParser_GBI2_Special1( MicroCodeCommand command )
+{
+	const u32 param = command.cmd0 & 0xff;
+	if( gUcodeCombineMtx ) return;
+	DList dl;
+	dl.addr = RDPSegAddr( command.cmd1 );
+	dl.limit = param;
+	g_dwPCStack.push_back( dl );
+}
+void DLParser_GBI2_SpecialNop( MicroCodeCommand command ) {}
+
 void DLParser_Nothing( MicroCodeCommand command )
 {
 	DBGConsole_Msg( 0, "~~RDP Command %08x Does not exist...", command.cmd0 );

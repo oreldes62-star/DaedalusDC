@@ -339,10 +339,12 @@ void ConvertIA16_16(CTexture *pSurf, const TextureInfo & ti)
 
 		// Points to current word
 		u32 dwWordOffset = ((y+ti.Top) * ti.Pitch) + (ti.Left * 2);
+		// Lignes impaires permutees (chargement en bloc sans dxt) : mots 32 bits echanges
+		const u32 fiddle = ( ti.IsSwapped() && ( y & 1 ) ) ? 0x6 : 0x2;
 
 		for (u32 x = 0; x < ti.Width; x++)
 		{
-			WORD w = *(WORD *)&pByteSrc[dwWordOffset^0x2];
+			WORD w = *(WORD *)&pByteSrc[dwWordOffset^fiddle];
 
 			u8 i = (u8)(w >> 12);
 			u8 a = (u8)(w & 0xFF);
