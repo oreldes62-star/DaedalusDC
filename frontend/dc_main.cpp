@@ -402,7 +402,7 @@ static void scanlines_draw()
 
 /* FPS counter: pictures drawn, speed of the emulated console, sound on time */
 static uint32 fps_drawn = 0, fps_vis = 0;
-static uint32 fps_snd_req = 0, fps_snd_under = 0;
+static uint32 fps_snd_req = 0, fps_snd_under = 0, fps_snd_gaps = 0;
 static uint64 fps_window_start = 0;
 static char fps_text[64] = "";
 
@@ -420,9 +420,9 @@ static void fps_update()
 	unsigned snd = fps_snd_req ? (unsigned) (100ull * (fps_snd_req - fps_snd_under) / fps_snd_req) : 0;
 	sprintf(fps_text, "%u fps  speed %u%%  snd %u%%", shown, speed, snd);
 #ifdef DC_STAT
-	printf("[FPS] %s lag=%lu\n", fps_text, (unsigned long) gFrontLagUs);
+	printf("[FPS] %s lag=%lu trous=%lu\n", fps_text, (unsigned long) gFrontLagUs, (unsigned long) fps_snd_gaps);
 #endif
-	fps_snd_req = fps_snd_under = 0;
+	fps_snd_req = fps_snd_under = 0; fps_snd_gaps = 0;
 	fps_drawn = fps_vis = 0;
 	fps_window_start = now;
 }
@@ -467,7 +467,12 @@ bool Front_SkipFrame()
 		return (count++ % gFrontSkip) != 0;
 	if (gFrontSkip == 1)
 		return false;
-	if (gFrontLagUs > Core_VIPeriodUs() * 3 / 2 && in_row < 1)
+#ifndef DC_SKIPMAX
+#define DC_SKIPMAX 2
+#endif
+	// Retard leger : 1 image sautee sur 2 ; gros retard : jusqu'a DC_SKIPMAX d'affilee
+	uint32 max_row = gFrontLagUs > Core_VIPeriodUs() * 4 ? DC_SKIPMAX : 1;
+	if (gFrontLagUs > Core_VIPeriodUs() * 3 / 2 && in_row < max_row)
 	{
 		++in_row;
 		return true;
@@ -515,6 +520,14 @@ void Front_AudioPush(const u32* samples, u32 count)
 	scherzo_snd_stream_poll();
 }
 
+static uint32 snd_step = 65536, snd_frac = 0;	/* pas de lecture (16.16) : < 1 etire le son */
+static inline uint32 snd_lerp(uint32 a, uint32 b, uint32 f)	/* f sur 8 bits */
+{
+	int al = (int16) a, ar = (int16) (a >> 16), bl = (int16) b, br = (int16) (b >> 16);
+	int l = al + (((bl - al) * (int) f) >> 8), r = ar + (((br - ar) * (int) f) >> 8);
+	return (uint16) l | ((uint32) (uint16) r << 16);
+}
+
 static void* game_get_sound(int bytes_requested, int* bytes_returned)
 {
 	int frames = bytes_requested / 4;
@@ -522,17 +535,42 @@ static void* game_get_sound(int bytes_requested, int* bytes_returned)
 		frames = SND_OUT_FRAMES;
 	uint32 target = snd_rate / 20;         /* 50 ms */
 	if (snd_level() > 4 * target + (uint32) frames)
-		snd_rd = snd_wr - (target + frames);   /* too late: catch up */
+		{ snd_rd = snd_wr - (target + frames); snd_frac = 0; }   /* too late: catch up */
 	int avail = (int) snd_level();
 	if (snd_priming && avail < (int) target)
 		avail = 0;
 	else
 		snd_priming = false;
-	int n = avail < frames ? avail : frames;
-	uint32 r = snd_rd;
-	for (int k = 0; k < n; ++k)
-		snd_out[k] = snd_ring[(r + k) & (SND_RING_FRAMES - 1)];
-	snd_rd = r + n;
+	int n = 0;
+#ifndef DC_NOSTRETCH
+	/* Jeu trop lent : plutot que des trous de silence, le son est lu un peu plus
+	   lentement (jusqu'a -12 %) selon le remplissage du tampon */
+	{
+		int lvl = avail;
+		int32 want = 65536 + (int32) ((int64) (lvl - (int) target * 2) * 8000 / (int) target);
+		if (want < 57672) want = 57672;		/* 0,88 */
+		if (want > 66847) want = 66847;		/* 1,02 : rattrape doucement */
+		snd_step += (want - (int32) snd_step) / 8;
+		uint32 r = snd_rd, f = snd_frac;
+		while (n < frames && avail > 0)
+		{
+			uint32 i = f >> 16;
+			if ((int) i + 1 >= avail) break;
+			snd_out[n++] = snd_lerp(snd_ring[(r + i) & (SND_RING_FRAMES - 1)], snd_ring[(r + i + 1) & (SND_RING_FRAMES - 1)], (f >> 8) & 255);
+			f += snd_step;
+		}
+		snd_rd = r + (f >> 16);
+		snd_frac = f & 0xFFFF;
+	}
+#else
+	n = avail < frames ? avail : frames;
+	{
+		uint32 r = snd_rd;
+		for (int k = 0; k < n; ++k)
+			snd_out[k] = snd_ring[(r + k) & (SND_RING_FRAMES - 1)];
+		snd_rd = r + n;
+	}
+#endif
 	if (n > 0)
 	{
 		snd_last_l = (int16) snd_out[n - 1];
@@ -541,6 +579,7 @@ static void* game_get_sound(int bytes_requested, int* bytes_returned)
 	fps_snd_req += frames;
 	if (n < frames)
 	{
+		if (!snd_priming) ++fps_snd_gaps;
 		fps_snd_under += frames - n;
 		snd_priming = true;
 	}

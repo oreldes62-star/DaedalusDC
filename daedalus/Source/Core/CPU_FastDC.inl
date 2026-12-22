@@ -79,7 +79,11 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 #else
 				SH4::sEnter( code, count );
 #endif
-				if( SH4::sRet.kind == SH4::K_LINK ) SH4::sLinks++; else if( SH4::sRet.kind == SH4::K_MISS ) SH4::sMiss++;
+				if( SH4::sRet.kind == SH4::K_LINK ) SH4::sLinks++; else if( SH4::sRet.kind == SH4::K_MISS ) { SH4::sMiss++;
+#ifdef DC_STAT
+					{ const SH4::SEntry & me = SH4::sTable[ ( SH4::sRet.pc >> 2 ) & ( SH4::JIT_HASH - 1 ) ]; if( me.pc == SH4::sRet.pc ) SH4::sMissKind[ me.code == 1 ? 0 : 1 ]++; else SH4::sMissKind[2]++; }
+#endif
+				}
 				count = SH4::sRet.count; pc = SH4::sRet.pc;
 				if( gCPUState.StuffToDo ) { FC_SYNC(); CPU_SetPC( pc ); if( count <= 0 ) CPU_HANDLE_COUNT_INTERRUPT(); return; }
 				link = SH4::sRet.kind == SH4::K_LINK ? SH4::sRet.link : NULL;

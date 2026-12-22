@@ -33,6 +33,7 @@ static bool		sAny = false;
 static u32 *	sLastLink = NULL;
 static u32		sExit[4], sIndirect;
 static s32		(*sEnter)( u32 code, s32 count ) = NULL;
+u32				sMissKind[3];
 u32				sBlocks = 0, sFlushes = 0, sInterp = 0, sLinks = 0, sMiss = 0, sWhy[ 256 ], sWhyPc[ 256 ];
 
 //--- assembleur ----------------------------------------------------------------
@@ -151,6 +152,7 @@ static void FlushLow()
 	sDirty = 0;
 }
 // k31 : registre contenant -31 (shad : extension de signe en 1 instruction), ou -1
+static bool sZeroR3 = false;		// r3 vaut 0 (sorties : plusieurs mots hauts nuls a ecrire)
 static void FlushHiReg( int m, u8 * hi, bool cached, int k31 = -1 )
 {
 	if( hi[m] == HI_SIGN )
@@ -162,17 +164,19 @@ static void FlushHiReg( int m, u8 * hi, bool cached, int k31 = -1 )
 		else { E( 0x4100 ); E( 0x311A ); }			// shll r1 ; subc r1,r1
 		STL( 1, Off( m ) + 4, Bank( m ) );
 	}
-	else if( hi[m] == HI_ZERO ) { MOVI( 0, 1 ); STL( 1, Off( m ) + 4, Bank( m ) ); }
+	else if( hi[m] == HI_ZERO ) { if( sZeroR3 ) STL( 3, Off( m ) + 4, Bank( m ) ); else { MOVI( 0, 1 ); STL( 1, Off( m ) + 4, Bank( m ) ); } }
 	else return;
 	hi[m] = HI_OK;
 }
 static void FlushHiAll( u8 * hi, bool cached )
 {
-	int n = 0;
-	for( int m = 1; m < 32; m++ ) if( hi[m] == HI_SIGN ) n++;
+	int n = 0, z = 0;
+	for( int m = 1; m < 32; m++ ) { if( hi[m] == HI_SIGN ) n++; else if( hi[m] == HI_ZERO ) z++; }
 	int k = -1;
 	if( n >= 2 ) { MOVI( -31, 2 ); k = 2; }		// r2 libre aux points de sortie
+	if( z >= 2 ) { MOVI( 0, 3 ); sZeroR3 = true; }	// r3 aussi
 	for( int m = 1; m < 32; m++ ) FlushHiReg( m, hi, cached, k );
+	sZeroR3 = false;
 }
 static void FlushHi()	{ FlushLow(); FlushHiAll( sHi, true ); }
 static inline bool HiKnown( int m )	{ return m == 0 || sHi[m] != HI_MEM; }
@@ -854,6 +858,13 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 			// MTC0 SR : peut declencher une interruption, la boucle C verifie StuffToDo
 			sPin = 0;
 			CallHandler( op );
+#ifndef DC_NOSRLINK
+			// Pas d'interruption en attente : on reste dans le code compile (bloc suivant lie)
+			Lit( (u32)&gCPUState.StuffToDo, 1 ); E( 0x6012 ); E( 0x2008 );	// mov.l @r1,r0 ; tst r0,r0
+			{ u16 * b = sP; E( 0x8B00 );									// bf : quelque chose a faire
+			  ExitLink( pc + 4, n + 1 );
+			  Patch8( b ); }
+#endif
 			Lit( pc + 4, 4 ); Lit( sExit[ K_MISS ], 1 ); JMP( 1 ); ADDI( -( n + 1 ), 13 );
 			break;
 		}
@@ -872,6 +883,16 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 		dbgio_printf( "JITD mips %08lx n=%d\n", pc0, n );
 		for( int k = 0; k <= n + 1; k++ ) dbgio_printf( "JITM %08lx\n", ip[k] );
 		for( u16 * q = start; q < sP; q++ ) dbgio_printf( "JITC %04x\n", *q );
+	}
+#endif
+#ifdef DC_LOOPDUMP
+	{
+		// Bloc qui reboucle sur lui-meme (branche finale vers pc0) : candidat boucle d'attente
+		u32 last = ip[ n ];
+		if( IsBranch( last ) && ( last >> 26 ) != 0 && ( last >> 26 ) != 2 && ( last >> 26 ) != 3 && pc + 4 + ( (s32)(s16)last << 2 ) == pc0 )
+		{
+			static u32 sNL; if( sNL++ < 60 ) { dbgio_printf( "LOOP %08lx n=%d :", pc0, n ); for( int k = 0; k <= n + 1; k++ ) dbgio_printf( " %08lx", ip[k] ); dbgio_printf( "\n" ); }
+		}
 	}
 #endif
 	e.code = (u32)start;
@@ -911,6 +932,7 @@ u32 gJitUs = 0, gJitOps = 0;
 void Dynarec_Stats()
 {
 	dbgio_printf( "[JIT] temps=%lums ops=%luk\n", gJitUs / 100000, gJitOps / 1000 / COUNTER_INCREMENT_PER_OP ); gJitUs = gJitOps = 0;
+	dbgio_printf( "[JIT] ratees: interp=%lu present=%lu absent=%lu\n", SH4::sMissKind[0], SH4::sMissKind[1], SH4::sMissKind[2] ); memset( SH4::sMissKind, 0, sizeof( SH4::sMissKind ) );
 	dbgio_printf( "[JIT] blocs=%lu vidages=%lu interp=%lu liens=%lu ratees=%lu octets=%lu\n", SH4::sBlocks, SH4::sFlushes, SH4::sInterp, SH4::sLinks, SH4::sMiss, (u32)( (u8 *)SH4::sP - SH4::sBuf ) );
 	for( int k = 0; k < 6; k++ )
 	{
