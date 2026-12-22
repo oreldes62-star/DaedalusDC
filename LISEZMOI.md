@@ -1,4 +1,4 @@
-# DaedalusDC, version de travail 5
+# DaedalusDC, version de travail 6
 
 Emulateur Nintendo 64 pour Dreamcast. Base : DaedalusDC R8 de Simpson474 (2008),
 d'apres Daedalus PSP de StrmnNrmn. Son HLE d'Azimer / StrmnNrmn (DaedalusX64).
@@ -27,8 +27,12 @@ Mettre ses ROMs (.z64 .v64 .n64) dans `disque/roms`, puis :
 (il faut genisoimage et cdi4dc ; `--boxart` telecharge les jaquettes)
 
 ## Limites connues
-- Teste seulement dans Flycast (Super Mario 64, Zelda Ocarina of Time et Super Smash Bros.,
-  versions europeennes). Pas encore sur une vraie console.
+- Teste seulement dans Flycast (Super Mario 64, Zelda Ocarina of Time, Super Smash Bros.,
+  Mario Kart 64 et Pokemon Stadium, versions europeennes). Pas encore sur une vraie console.
+- Pokemon Stadium ne demarre pas encore : ecran noir, il attend une reponse d'un
+  peripherique au tout debut (non identifie).
+- Smash Bros. : textures de certains personnages fausses, plateau de la table de
+  l'intro sans son damier.
 - La tete de Mario de l'ecran titre tourne a environ 70 % de la vitesse : le son y hache.
   En jeu (chateau, eau) : environ 100 %.
 - La carte SD et le Controller Pak n'ont pas pu etre testes.
@@ -51,6 +55,23 @@ KallistiOS (gcc 14) avec libparallax, libkmg, libvorbis, libogg et zlib (kos-por
   de 4 blocs, et cache qui prend toute la memoire libre (environ 4,5 Mo au lieu de 2).
   Zelda arrive au titre en quelques secondes au lieu d'environ 50.
 - Son : melangeur ENVMIXER3 rapide quand le volume ne change pas (resultat identique)
+
+## Nouveautes de la version 6
+- Zelda : l'image ne se retourne plus. Les calculs en double precision du jeu
+  (sinus, cosinus de la libultra) etaient faits en simple precision : certains
+  angles de camera basculaient de 180 degres. Le SH4 fait maintenant de vrais doubles.
+- Zelda : logo de l'ecran titre ; viewport N64 gere ; matrice de projection sans pile
+  (comme le vrai RSP) ; POPMTX depile le bon nombre de matrices
+- Smash Bros. : ecran titre, decors de fond (ils etaient elimines comme faces cachees),
+  raccords des bandes de decor, bordure noire (scissor N64 gere)
+- Rendu : les primitives sans Z-buffer gardent l'ordre de dessin de la N64 ;
+  test alpha au seuil gere pour les primitives translucides
+- Mario Kart 64 : fonctionne (menus, courses)
+- RSP : decodeur JPEG (Pokemon Stadium, decors precalcules de Zelda) porte de
+  mupen64plus-rsp-hle ; une tache RSP inconnue est terminee au lieu de bloquer le jeu
+- Boucles d'attente qui relisent la memoire : sautees jusqu'au prochain evenement
+- FPU : modes d'arrondi du R4300 respectes dans les conversions
+- Disque : jaquettes et ecrans titres pour chaque jeu (`--boxart`)
 
 ## Limites des gros jeux (32 Mo)
 La ROM ne tient pas en memoire : quand le jeu charge beaucoup de donnees (changement
