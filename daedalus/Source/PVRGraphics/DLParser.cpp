@@ -4070,7 +4070,9 @@ void DLParser_SetScissor( MicroCodeCommand command )
 	// Set the cliprect now...
 	if ( x0 < x1 && y0 < y1 )
 	{
-		mpRenderer->SetScissor( x0/4, y0/4, x1/4, y1/4 );
+		u32 fbw = g_CI.Width; if( fbw < 256 || fbw > 640 ) fbw = 320;
+		f32 m = 640.0f / f32( fbw ) / 4.0f;
+		mpRenderer->SetScissor( x0 * m, y0 * m, x1 * m, y1 * m );
 	}
 }
 

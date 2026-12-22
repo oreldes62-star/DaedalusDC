@@ -19,6 +19,8 @@ enum CycleType
 };
 
 PVRRenderer::PVRRenderer():
+	m_dwAlphaRef(0),
+	m_fScX0(0), m_fScY0(0), m_fScX1(640), m_fScY1(480),
 	m_fScreenMultX(2.0f),
 	m_fScreenMultY(2.0f),
 
@@ -273,6 +275,7 @@ void PVRRenderer::SetD3DViewport( u32 dwX, u32 dwY, u32 dwWidth, u32 dwHeight )
 	m_nVPWidth  = dwWidth;
 	m_nVPHeight = dwHeight;
 	m_fVPsx = m_fVPtx = dwWidth * 0.5f; m_fVPsy = m_fVPty = dwHeight * 0.5f;
+	m_fScX0 = (f32)dwX; m_fScY0 = (f32)dwY; m_fScX1 = (f32)( dwX + dwWidth ); m_fScY1 = (f32)( dwY + dwHeight );
 }
 
 // Init matrix stack to identity matrices
@@ -666,6 +669,17 @@ static inline u32 CombPack( const s32 * k0, const s32 * k1, u32 col, bool alpha 
 	if( (u32)b > 255 ) b = b < 0 ? 0 : 255;
 	if( (u32)a > 255 ) a = a < 0 ? 0 : 255;
 	return ( a << 24 ) | ( r << 16 ) | ( g << 8 ) | b;
+}
+
+u32 PVRRenderer::VertexAlphaOut( const N64VERTEX & v ) const
+{
+	u32 a = v.dcDiffuse >> 24;
+	if( mCombine == CMB_GENERAL )
+	{
+		s32 r = ( kMul0[3] * 255 + kMul1[3] * (s32)a ) >> 8;
+		a = r < 0 ? 0 : r > 255 ? 255 : r;
+	}
+	return a;
 }
 
 inline void PVRRenderer::WriteVertex( pvr_vertex_t * d, const N64VERTEX * v, u32 flags )
@@ -1259,8 +1273,91 @@ inline void PVRRenderer::FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v
 		}
 }
 
+//*****************************************************************************
+// Scissor N64 : les triangles qui depassent le rectangle de decoupe sont
+// recoupes en espace ecran (Sutherland-Hodgman). 1/w est lineaire a l'ecran,
+// u/w et v/w aussi : les textures gardent leur perspective.
+//*****************************************************************************
+static N64VERTEX sScOut[ 3072 ];
+
+static inline void ScLerp( N64VERTEX & o, const N64VERTEX & a, const N64VERTEX & b, f32 t )
+{
+	o.pos.x = a.pos.x + ( b.pos.x - a.pos.x ) * t;
+	o.pos.y = a.pos.y + ( b.pos.y - a.pos.y ) * t;
+	o.pos.z = a.pos.z + ( b.pos.z - a.pos.z ) * t;
+	f32 w = a.rhw + ( b.rhw - a.rhw ) * t;
+	f32 iw = w != 0.0f ? 1.0f / w : 0.0f;
+	o.tu = ( a.tu * a.rhw + ( b.tu * b.rhw - a.tu * a.rhw ) * t ) * iw;
+	o.tv = ( a.tv * a.rhw + ( b.tv * b.rhw - a.tv * a.rhw ) * t ) * iw;
+	o.rhw = w;
+	u32 c = 0;
+	for( int s = 0; s < 32; s += 8 )
+	{
+		s32 ca = ( a.dcDiffuse >> s ) & 255, cb = ( b.dcDiffuse >> s ) & 255;
+		s32 r = ca + (s32)( ( cb - ca ) * t + 0.5f );
+		c |= (u32)( r < 0 ? 0 : r > 255 ? 255 : r ) << s;
+	}
+	o.dcDiffuse = c;
+}
+
+static u32 ScClipEdge( const N64VERTEX * in, u32 n, N64VERTEX * out, int axis, f32 lim, bool keepGreater )
+{
+	u32 o = 0;
+	for( u32 i = 0; i < n; i++ )
+	{
+		const N64VERTEX & a = in[i];
+		const N64VERTEX & b = in[ ( i + 1 ) % n ];
+		f32 va = axis ? a.pos.y : a.pos.x, vb = axis ? b.pos.y : b.pos.x;
+		bool ia = keepGreater ? va >= lim : va <= lim;
+		bool ib = keepGreater ? vb >= lim : vb <= lim;
+		if( ia ) out[o++] = a;
+		if( ia != ib ) ScLerp( out[o++], a, b, ( lim - va ) / ( vb - va ) );
+	}
+	return o;
+}
+
+u32 PVRRenderer::ScissorTris( N64VERTEX * & v, u32 count )
+{
+	const f32 x0 = m_fScX0, y0 = m_fScY0, x1 = m_fScX1, y1 = m_fScY1;
+	if( x0 <= 0.5f && y0 <= 0.5f && x1 >= 639.5f && y1 >= 479.5f ) return count;
+	// Passe rapide : rien a faire si tout est dedans
+	u32 i;
+	for( i = 0; i < count; i++ )
+		if( v[i].pos.x < x0 || v[i].pos.x > x1 || v[i].pos.y < y0 || v[i].pos.y > y1 ) break;
+	if( i == count ) return count;
+
+	u32 o = 0;
+	for( u32 t = 0; t + 2 < count; t += 3 )
+	{
+		const N64VERTEX * tv = &v[t];
+		f32 mnx = tv[0].pos.x, mxx = mnx, mny = tv[0].pos.y, mxy = mny;
+		for( int k = 1; k < 3; k++ )
+		{
+			if( tv[k].pos.x < mnx ) mnx = tv[k].pos.x; if( tv[k].pos.x > mxx ) mxx = tv[k].pos.x;
+			if( tv[k].pos.y < mny ) mny = tv[k].pos.y; if( tv[k].pos.y > mxy ) mxy = tv[k].pos.y;
+		}
+		if( mxx <= x0 || mnx >= x1 || mxy <= y0 || mny >= y1 ) continue;		// dehors
+		if( o + 15 > sizeof( sScOut ) / sizeof( sScOut[0] ) ) break;
+		if( mnx >= x0 && mxx <= x1 && mny >= y0 && mxy <= y1 )
+		{
+			sScOut[o++] = tv[0]; sScOut[o++] = tv[1]; sScOut[o++] = tv[2];
+			continue;
+		}
+		N64VERTEX pa[9], pb[9];
+		u32 n = 3; pa[0] = tv[0]; pa[1] = tv[1]; pa[2] = tv[2];
+		n = ScClipEdge( pa, n, pb, 0, x0, true );  if( n < 3 ) continue;
+		n = ScClipEdge( pb, n, pa, 0, x1, false ); if( n < 3 ) continue;
+		n = ScClipEdge( pa, n, pb, 1, y0, true );  if( n < 3 ) continue;
+		n = ScClipEdge( pb, n, pa, 1, y1, false ); if( n < 3 ) continue;
+		for( u32 k = 1; k + 1 < n; k++ ) { sScOut[o++] = pa[0]; sScOut[o++] = pa[k]; sScOut[o++] = pa[k+1]; }
+	}
+	v = sScOut;
+	return o;
+}
+
 void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 {
+    count = ScissorTris( v, count );
     // Sans Z-buffer, la N64 dessine dans l'ordre d'envoi. Le PowerVR trie par
     // profondeur : on donne a ces triangles une profondeur qui suit l'ordre,
     // au fond tant qu'aucune 3D avec Z-buffer n'est passee (fonds), devant
@@ -1287,6 +1384,24 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
     RecompileHeader();
 
     // Falls AlphaBlending aktiviert ist, müssen die Vertices zwischengespeichert werden
+    // Test alpha N64 (seuil = alpha de la couleur de blend) : le PowerVR ne l'a
+    // pas en liste translucide, on jette les triangles entierement sous le seuil
+    // quand l'alpha ne depend pas de la texture
+    if( m_bAlphaTestEnable && ( !mUseTexture || !mTexAlpha ) && ( gRDPOtherMode.alpha_compare == 1 || m_bAlphaBlendEnable ) )
+    {
+        u32 ref = gRDPOtherMode.alpha_compare == 1 ? m_dwAlphaRef : 0;
+        u32 o = 0;
+        for( u32 i = 0; i + 2 < count; i += 3 )
+        {
+            u32 a0 = VertexAlphaOut( v[i] ), a1 = VertexAlphaOut( v[i+1] ), a2 = VertexAlphaOut( v[i+2] );
+            bool gone = ( a0 < ref && a1 < ref && a2 < ref ) || ( m_bAlphaBlendEnable && !( a0 | a1 | a2 ) );
+            if( gone ) continue;
+            if( o != i ) { v[o] = v[i]; v[o+1] = v[i+1]; v[o+2] = v[i+2]; }
+            o += 3;
+        }
+        count = o;
+        if( !count ) return;
+    }
     if(m_bAlphaBlendEnable || m_bAlphaTestEnable)
 	{
 #ifdef DC_DUMPVI

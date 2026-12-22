@@ -164,7 +164,7 @@ public:
 	// Viewport stuff
 	void				SetD3DViewport( u32 dwX, u32 dwY, u32 dwWidth, u32 dwHeight );
 	void				SetN64Viewport( const tVector3 & scale, const tVector3 & trans ) { m_fVPsx = scale.x; m_fVPsy = scale.y; m_fVPtx = trans.x; m_fVPty = trans.y; }	// en pixels ecran DC
-	void				SetScissor( s32 x0, s32 y0, s32 x1, s32 y1 ) {}                         // Noch nicht implementiert
+	void				SetScissor( f32 x0, f32 y0, f32 x1, f32 y1 ) { m_fScX0 = x0; m_fScY0 = y0; m_fScX1 = x1; m_fScY1 = y1; }	// pixels ecran DC
 	
 	bool				TestVerts( u32 v0, u32 vn ) const		{ return true; } // Noch nicht implementiert
 	u32					GetVtxFlags( u32 i ) const				{ return 0; }
@@ -207,7 +207,7 @@ public:
 	void				SetCullMode( bool bCullFront, bool bCullBack );
 	void				SetSmooth( bool bSmooth )				{ mSmooth = bSmooth; }
     void				SetSmoothShade( bool bSmoothShade )		{ mSmoothShade = bSmoothShade; }
-	void				SetAlphaRef(u32 dwAlpha)                {}
+	void				SetAlphaRef(u32 dwAlpha)                { m_dwAlphaRef = dwAlpha; }
 
 	inline void InitRectVertex(N64VERTEX &v, float x, float y, float tu, float tv, uint32_t color = PVR_PACK_COLOR(1.0f, 1.0f, 1.0f, 1.0f));
     inline void InitN64Vertex(N64VERTEX & v, u32 dwV);
@@ -257,6 +257,10 @@ protected:
 	long m_nVPWidth;
 	long m_nVPHeight;
 	f32 m_fVPsx, m_fVPsy, m_fVPtx, m_fVPty;
+	u32 m_dwAlphaRef;
+	f32 m_fScX0, m_fScY0, m_fScX1, m_fScY1;
+	u32 ScissorTris( N64VERTEX * & v, u32 count );
+	u32 VertexAlphaOut( const N64VERTEX & v ) const;
 
 	bool m_bTextureEnable;
 	bool m_bLightingEnable;
