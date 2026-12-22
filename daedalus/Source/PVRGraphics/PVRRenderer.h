@@ -163,7 +163,7 @@ public:
 	
 	// Viewport stuff
 	void				SetD3DViewport( u32 dwX, u32 dwY, u32 dwWidth, u32 dwHeight );
-	void				SetN64Viewport( const tVector3 & scale, const tVector3 & trans ) {}     // Noch nicht implementiert
+	void				SetN64Viewport( const tVector3 & scale, const tVector3 & trans ) { m_fVPsx = scale.x; m_fVPsy = scale.y; m_fVPtx = trans.x; m_fVPty = trans.y; }	// en pixels ecran DC
 	void				SetScissor( s32 x0, s32 y0, s32 x1, s32 y1 ) {}                         // Noch nicht implementiert
 	
 	bool				TestVerts( u32 v0, u32 vn ) const		{ return true; } // Noch nicht implementiert
@@ -256,6 +256,7 @@ protected:
 	long m_nVPTop;
 	long m_nVPWidth;
 	long m_nVPHeight;
+	f32 m_fVPsx, m_fVPsy, m_fVPtx, m_fVPty;
 
 	bool m_bTextureEnable;
 	bool m_bLightingEnable;

@@ -1,3 +1,6 @@
+#ifndef DC_DUMPN
+#define DC_DUMPN 2
+#endif
 #include <stdlib.h>
 #include <assert.h>
 #include "stdafx.h"
@@ -269,6 +272,7 @@ void PVRRenderer::SetD3DViewport( u32 dwX, u32 dwY, u32 dwWidth, u32 dwHeight )
 	m_nVPTop    = dwY;
 	m_nVPWidth  = dwWidth;
 	m_nVPHeight = dwHeight;
+	m_fVPsx = m_fVPtx = dwWidth * 0.5f; m_fVPsy = m_fVPty = dwHeight * 0.5f;
 }
 
 // Init matrix stack to identity matrices
@@ -284,29 +288,11 @@ void PVRRenderer::ResetMatrices()
 
 void PVRRenderer::SetProjection(const tMatrix & mat, bool bPush, EMatrixLoadStyle load_style)
 {
-    if (bPush)
-	{
-		if (m_dwProjectionTop >= (DAEDALUS_MATRIX_STACK-1))
-			DBGConsole_Msg(0, "Pushing past proj stack limits!");
-		else
-			m_dwProjectionTop++;
-
-		if (load_style == MATRIX_LOAD)
-			// Load projection matrix
-			m_mProjection[m_dwProjectionTop] = mat;
-		else
-			m_mProjection[m_dwProjectionTop] = (tMatrix)mat * m_mProjection[m_dwProjectionTop-1];
-
-	}
+	// Sur le RSP la projection n'a pas de pile : le bit push est ignore
+	if (load_style == MATRIX_LOAD)
+		m_mProjection[m_dwProjectionTop] = mat;
 	else
-	{
-		if (load_style == MATRIX_LOAD)
-			// Load projection matrix
-			m_mProjection[m_dwProjectionTop] = mat;
-		else
-			m_mProjection[m_dwProjectionTop] = (tMatrix)mat * m_mProjection[m_dwProjectionTop];
-
-	}
+		m_mProjection[m_dwProjectionTop] = (tMatrix)mat * m_mProjection[m_dwProjectionTop];
 }
 	
 void PVRRenderer::SetWorldView(const tMatrix & mat, bool bPush, EMatrixLoadStyle load_style)
@@ -815,7 +801,7 @@ bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVe
 	}
 
 #ifdef DC_DUMPVI
-	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 && m_lpsTexture ) {
+	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN && m_lpsTexture ) {
 		const u16 * t = (const u16 *)m_lpsTexture->GetTexture()->GetData(); u32 a0 = 0, a15 = 0;
 		if( t ) for( int i = 0; i < 256; i++ ) { u32 a = t[i] >> 12; if( a == 0 ) a0++; if( a == 15 ) a15++; }
 		dbgio_printf( "RECT xy %d,%d-%d,%d uv %d,%d-%d,%d /1000 tex %lux%lu (tile %dx%d) data=%p alpha0=%lu alpha15=%lu t0=%04x %04x\n", (int)xy0.x, (int)xy0.y, (int)xy1.x, (int)xy1.y,
@@ -1094,8 +1080,8 @@ bool PVRRenderer::TestTri(u32 dwV0, u32 dwV1, u32 dwV2)
 inline void PVRRenderer::InitN64Vertex(N64VERTEX & v, u32 dwV)
 {
     // Globale Komponenten eines Vertex initialisieren
-    v.pos.x = ( (m_vecProjected[dwV].x+1) * m_nVPWidth/2) + m_nVPLeft;
-	v.pos.y = ( (-m_vecProjected[dwV].y+1) * m_nVPHeight/2) + m_nVPTop;
+    v.pos.x = m_vecProjected[dwV].x * m_fVPsx + m_fVPtx;
+	v.pos.y = -m_vecProjected[dwV].y * m_fVPsy + m_fVPty;
 	//v.pos.z = ( m_vecProjected[dwV].z + 1.0f) * 0.5f;
 	v.pos.z = m_vecProjected[dwV].z;
 	v.rhw = m_fRHW[dwV];
@@ -1142,8 +1128,8 @@ void PVRRenderer::ClipN64Vertex(N64VERTEX &v, N64VERTEX &v0, u32 dwV0, N64VERTEX
     
     mat_trans_single4(v.pos.x, v.pos.y, v.pos.z, v.rhw);
     
-    v.pos.x = ( (v.pos.x+1) * m_nVPWidth/2) + m_nVPLeft;
-	v.pos.y = ( (-v.pos.y+1) * m_nVPHeight/2) + m_nVPTop;
+    v.pos.x = v.pos.x * m_fVPsx + m_fVPtx;
+	v.pos.y = -v.pos.y * m_fVPsy + m_fVPty;
 	//v.pos.z = (v.pos.z + 1.0f) * 0.5f;
 
     // Textur-Koordinate interpolieren
@@ -1286,7 +1272,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
         sRectOrder++;
         f32 layer = 0.000001f + f32( sRectOrder ) * 0.000000001f;
 #ifdef DC_DUMPVI
-        { extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 )
+        { extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
           dbgio_printf( "NOZ n=%lu rhw %d %d %d e-9 pos.z %d\n", count, (int)( v[0].rhw * 1e9f ), (int)( v[1].rhw * 1e9f ), (int)( v[2].rhw * 1e9f ), (int)( v[0].pos.z * 1000 ) ); }
 #endif
         for( u32 i = 0; i < count; i++ ) v[i].rhw = layer;	// couche plate : l'ordre prime
@@ -1305,7 +1291,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 	{
 #ifdef DC_DUMPVI
 	extern u32 CPU_GetVerticalInterruptCount();
-	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 )
+	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
 		dbgio_printf( "TRI TR n=%lu cmb=%d tex=%d z=%d b=%d t=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", count, mCombine, mUseTexture, m_bZBuffer, m_bAlphaBlendEnable, m_bAlphaTestEnable, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
 #endif
         return StoreTris(v, count);
@@ -1313,7 +1299,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
         
 #ifdef DC_DUMPVI
 	extern u32 CPU_GetVerticalInterruptCount();
-	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + 2 )
+	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
 		dbgio_printf( "TRI OP n=%lu cmb=%d tex=%d z=%d cyc=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx cull=%d%d\n", count, mCombine, mUseTexture, m_bZBuffer, (int)gRDPOtherMode.cycle_type, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1, m_bCullFront, m_bCullBack ); }
 #endif
     // Polygon-Header festlegen

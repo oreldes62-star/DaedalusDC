@@ -50,18 +50,25 @@ static ERoundingMode	gRoundingMode( RM_NEAR );
 
 #if defined(DAEDALUS_PSP) || defined(DAEDALUS_DC)
 
+#ifdef DAEDALUS_DC
+typedef f64	d64;		// SH4 en -m4-single : vrais doubles (la libultra en depend)
+#else
 // The PSP doesn't support doubles - use 32 bits floats
 typedef f32	d64;
+#endif
 
+// Le SH4 n'a pas les 4 modes d'arrondi du R4300 : on memorise le mode
+// demande et les conversions flottant -> entier l'appliquent elles-memes
+static ERoundingMode	gCurRM( RM_NEAR );
 inline void SET_ROUND_MODE( ERoundingMode mode )
 {
-	// XXXX
+	gCurRM = mode;
 }
 
 inline bool _isnan(f32 x)
 {
-	// XXXX
-	return false;
+	union { f32 f; u32 u; } v; v.f = x;
+	return ( v.u & 0x7f800000 ) == 0x7f800000 && ( v.u & 0x007fffff );
 }
 
 #else
@@ -336,6 +343,37 @@ __forceinline f32 d64_to_f32( d64 x )
 //
 //
 //*****************************************************************************
+#if defined(DAEDALUS_DC)
+static s32 RoundToS32( f32 x )
+{
+	if( _isnan( x ) ) return 0x7fffffff;
+	f32 r;
+	switch( gCurRM )
+	{
+	case RM_CHOP:	r = x < 0 ? -floorf( -x ) : floorf( x ); break;
+	case RM_UP:		r = ceilf( x ); break;
+	case RM_DOWN:	r = floorf( x ); break;
+	default:
+		{
+			r = floorf( x );
+			f32 d = x - r;
+			if( d > 0.5f || ( d == 0.5f && ( (s32)r & 1 ) ) ) r += 1.0f;	// au plus proche, egalite vers le pair
+		}
+		break;
+	}
+	if( r >= 2147483648.0f ) return 0x7fffffff;
+	if( r < -2147483648.0f ) return 0x80000000;
+	return (s32)r;
+}
+__forceinline s32 f32_to_s32( f32 x )	{ return RoundToS32( x ); }
+__forceinline s32 d64_to_s32( d64 x )
+{
+	if( gCurRM == RM_CHOP ) { if( x >= 2147483647.0 ) return 0x7fffffff; if( x <= -2147483648.0 ) return 0x80000000; return (s32)x; }
+	d64 r = floor( x ); if( gCurRM == RM_UP ) r = ceil( x ); else if( gCurRM == RM_NEAR ) { d64 d = x - r; if( d > 0.5 || ( d == 0.5 && ( (s64)r & 1 ) ) ) r += 1.0; }
+	if( r >= 2147483647.0 ) return 0x7fffffff; if( r <= -2147483648.0 ) return 0x80000000;
+	return (s32)r;
+}
+#else
 __forceinline s32 f32_to_s32( f32 x )
 {
 	return (s32)x;
@@ -345,6 +383,7 @@ __forceinline s32 d64_to_s32( d64 x )
 {
 	return (s32)x;
 }
+#endif
 
 __forceinline s64 f32_to_s64( f32 x )
 {
