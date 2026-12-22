@@ -18,6 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "stdafx.h"
+#include <kos/dbgio.h>
 
 #include "CPU.h"
 #include "Interrupt.h"
@@ -222,11 +223,15 @@ void RSP_HLE_CheckForTaskLoad()
 		case M_VIDTASK:			// Can't handle
 								break;
 
-		case M_JPGTASK:			// Can't handle
+		case M_JPGTASK:			// Decodeur JPEG HLE (ou tache vide)
+								handle_task = true;
 								break;
 
 		default:				// Can't handle	
 								DBGConsole_Msg(0, "Unknown task: %08x", pTask->t.type );
+								#ifdef DAEDALUS_DC
+								handle_task = true;		// on la termine : sans RSP bas niveau, attendre bloquerait le jeu
+								#endif
 							//	RSP_HLE_DumpTaskInfo( pTask );
 							//	RDP_DumpRSPCode("boot",    0xDEAFF00D, (u32*)(g_pu8RamBase + (((u32)pTask->t.ucode_boot)&0x00FFFFFF)), 0x04001000, pTask->t.ucode_boot_size);
 							//	RDP_DumpRSPCode("unkcode", 0xDEAFF00D, (u32*)(g_pu8RamBase + (((u32)pTask->t.ucode)&0x00FFFFFF)),      0x04001080, 0x1000 - 0x80);//pTask->t.ucode_size);
@@ -327,6 +332,18 @@ void RSP_HLE_ExecuteTask()
 								}
 							#else
 								DAEDALUS_ASSERTMSG( "We should not be trying to execute a HLE Audio task when HLE_AUDIO is not defined" );
+							#endif
+							break;
+
+		default:
+							#ifdef DAEDALUS_DC
+							{
+								extern int RSP_JPEG_Task();
+								int r = RSP_JPEG_Task();
+							#ifdef DC_STAT
+								static u32 sN = 0; if( sN++ < 8 ) dbgio_printf( "[RSP] tache %lu : %s\n", (unsigned long)g_pTask->t.type, r == 1 ? "JPEG" : r == 2 ? "vide" : "inconnue, terminee" );
+							#endif
+							}
 							#endif
 							break;
 	}

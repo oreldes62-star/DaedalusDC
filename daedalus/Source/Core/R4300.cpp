@@ -138,7 +138,10 @@ inline void SpeedHack( OpCode op )
 	dwNextOp = *(u32 *)(g_pPCMemBase+4);
 
 	// If nop, then this is a busy-wait for an interrupt
-	if (dwNextOp == 0)
+	// Idem si le delai de branchement relit la memoire (LB/LBU/LH/LHU/LW/LWU) :
+	// la valeur ne peut changer que par une interruption ou un DMA
+	u32 nop = dwNextOp >> 26;
+	if (dwNextOp == 0 || nop == 0x20 || nop == 0x24 || nop == 0x21 || nop == 0x25 || nop == 0x23 || nop == 0x27)
 	{ 
 		g_qwCPR[0][C0_COUNT]._u32[0] += (CPU_GetFirstEvent()->mCount - 1);
 		CPU_GetFirstEvent()->mCount = 1;

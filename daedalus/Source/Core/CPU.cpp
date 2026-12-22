@@ -974,6 +974,13 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					extern u32 gStatAudUs;
 #if defined(DC_BENCH) || defined(DC_STAT)
 					{ extern u32 gRomChunkReads; dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums AUD=%lums ROM=%lu PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, gStatAudUs / 1000, gRomChunkReads, (unsigned)gCPUState.CurrentPC ); gRomChunkReads = 0; }
+#ifdef DC_PCDUMP
+					{ u32 pc = gCPUState.CurrentPC & 0x7ffffc;
+#ifdef DC_PCADDR
+					  pc = ( DC_PCADDR & 0x7ffffc ) + 110 * 4;
+#endif
+					  for( int k = -110; k < 60; k++ ) dbgio_printf( "PCD %08lx %08lx\n", (unsigned long)( 0x80000000 | ( pc + k * 4 ) ), (unsigned long)*(u32 *)( g_pu8RamBase + pc + k * 4 ) ); }
+#endif
 #endif
 					gStatAudUs = 0;
 					gStatGfxUs = gStatWaitUs = 0;
