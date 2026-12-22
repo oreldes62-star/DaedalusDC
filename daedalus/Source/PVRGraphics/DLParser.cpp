@@ -611,6 +611,8 @@ void CRDPStateManager::EnableTexturing( PVRRenderer * p_renderer, u32 psp_idx, u
 
 	CTexture *				pTexture( GetTexture( tile_idx, ti ) );
 #ifdef DC_DUMPVI
+	{ extern char gCurTexDesc[96]; const RDP_Tile & t = mTiles[ tile_idx ];
+	  sprintf( gCurTexDesc, "f%d s%d %dx%d @%08lx p%ld tm%03x pal%d tl%d ln%d c%d%d m%d,%d", ti.GetFormat(), ti.GetSize(), ti.Width, ti.Height, ti.Address, (long)ti.Pitch, t.tmem, t.palette, gRDPOtherMode.text_tlut, t.line, t.clamp_s|(t.mirror_s<<1), t.clamp_t|(t.mirror_t<<1), t.mask_s, t.mask_t ); }
 	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN ) {
 	  const RDP_Tile & t = mTiles[ tile_idx ];
 	  dbgio_printf( "TEX t%lu fmt%d siz%d %dx%d (%d,%d) pitch %ld addr %08lx tmem %03x pal %d tlut %d line %d cms %d cmt %d mask %d,%d\n", tile_idx, ti.GetFormat(), ti.GetSize(), ti.Width, ti.Height, ti.Left, ti.Top, (long)ti.Pitch, ti.Address, t.tmem, t.palette, gRDPOtherMode.text_tlut, t.line, t.clamp_s|(t.mirror_s<<1), t.clamp_t|(t.mirror_t<<1), t.mask_s, t.mask_t ); } }

@@ -1352,6 +1352,7 @@ inline void PVRRenderer::FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v
 // u/w et v/w aussi : les textures gardent leur perspective.
 //*****************************************************************************
 static N64VERTEX sScOut[ 3072 ];
+char gCurTexDesc[96] = "";
 
 static inline void ScLerp( N64VERTEX & o, const N64VERTEX & a, const N64VERTEX & b, f32 t )
 {
@@ -1484,7 +1485,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 #ifdef DC_DUMPVI
 	extern u32 CPU_GetVerticalInterruptCount();
 	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
-		dbgio_printf( "TRI TR n=%lu cmb=%d tex=%d z=%d b=%d t=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", count, mCombine, mUseTexture, m_bZBuffer, m_bAlphaBlendEnable, m_bAlphaTestEnable, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
+		dbgio_printf( "TRI TR [%s] n=%lu cmb=%d tex=%d z=%d b=%d t=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", mUseTexture ? gCurTexDesc : "-", count, mCombine, mUseTexture, m_bZBuffer, m_bAlphaBlendEnable, m_bAlphaTestEnable, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
 #endif
         return StoreTris(v, count);
 	}
@@ -1492,7 +1493,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 #ifdef DC_DUMPVI
 	extern u32 CPU_GetVerticalInterruptCount();
 	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
-		dbgio_printf( "TRI OP n=%lu cmb=%d tex=%d z=%d cyc=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx cull=%d%d\n", count, mCombine, mUseTexture, m_bZBuffer, (int)gRDPOtherMode.cycle_type, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1, m_bCullFront, m_bCullBack ); }
+		dbgio_printf( "TRI OP [%s] n=%lu cmb=%d tex=%d z=%d cyc=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx cull=%d%d\n", mUseTexture ? gCurTexDesc : "-", count, mCombine, mUseTexture, m_bZBuffer, (int)gRDPOtherMode.cycle_type, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1, m_bCullFront, m_bCullBack ); }
 #endif
     // Polygon-Header festlegen
     pvr_prim( &hdr, sizeof(hdr) );

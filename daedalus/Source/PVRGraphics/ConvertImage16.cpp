@@ -387,7 +387,7 @@ void ConvertI4_16(CTexture *pSurf, const TextureInfo & ti)
 
 			for (u32 x = 0; x < ti.Width; x+=2)
 			{
-				u8 b = pSrc[dwByteOffset ^ nFiddle]>>4;
+				u8 b = pSrc[dwByteOffset ^ nFiddle];
 
 				// Even
 				*pD++ = R4G4B4A4_MAKE(b>>4,

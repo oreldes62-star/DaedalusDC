@@ -119,9 +119,9 @@ typedef struct
 			signed int			dtdy : 16;
 			signed int			dsdx : 16;
 
-			// cmd2
-			unsigned int		t : 16;
-			unsigned int		s : 16;
+			// cmd2 (s10.5 signes : un rectangle peut commencer juste avant le texel 0)
+			signed int			t : 16;
+			signed int			s : 16;
 
 			// cmd1
 			unsigned int		y0 : 12;
