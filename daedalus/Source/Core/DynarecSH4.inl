@@ -34,6 +34,7 @@ static u32 *	sLastLink = NULL;
 static u32		sExit[4], sIndirect;
 static s32		(*sEnter)( u32 code, s32 count ) = NULL;
 u32				sMissKind[3];
+u32				sNExt;
 u32				sBlocks = 0, sFlushes = 0, sInterp = 0, sLinks = 0, sMiss = 0, sWhy[ 256 ], sWhyPc[ 256 ];
 
 //--- assembleur ----------------------------------------------------------------
@@ -97,7 +98,13 @@ static inline void Patch8( u16 * b )	{ *b |= ( ( sP - b ) - 2 ) & 0xFF; }
 static inline void Patch12( u16 * b )	{ *b |= ( ( sP - b ) - 2 ) & 0xFFF; }
 
 //--- etat de compilation ---------------------------------------------------------
-static int	sSlot[4], sAge[4], sTick;		// r4-r7
+#ifndef DC_NSLOT
+#define DC_NSLOT 4
+#endif
+enum { NSLOT = DC_NSLOT };
+static int	sSlot[NSLOT], sAge[NSLOT], sTick;		// r4-r7 (+ r14)
+static inline int SR( int i )	{ return i < 4 ? 4 + i : 14; }	// case -> registre SH4
+static inline int RS( int r )	{ return r == 14 ? 4 : r - 4; }	// registre SH4 -> case
 static u32	sDirty;							// mot bas pas encore ecrit en memoire (ecriture differee)
 static int	sFSlot[8], sFAge[8];			// fr4-fr11
 static u8	sHi[32], sVer[32], sKnown[32];
@@ -106,7 +113,7 @@ static bool	sFpuOk;
 static u32	sPin;
 static u32	sFpuBits;
 
-struct SStub { u16 * at; u32 pc; int n; u8 hi[32]; u32 dirty; int slot[4]; };
+struct SStub { u16 * at; u32 pc; int n; u8 hi[32]; u32 dirty; int slot[NSLOT]; u32 link; };
 static SStub	sStub[ 64 ];
 static int		sNStub;
 
@@ -116,39 +123,39 @@ static inline int Off( int m )	{ return ( m & 7 ) * 8; }
 static int AllocSlot()
 {
 	int best = -1;
-	for( int i = 0; i < 4; i++ )
+	for( int i = 0; i < NSLOT; i++ )
 	{
 		if( sPin & ( 1 << i ) ) continue;
 		if( sSlot[i] < 0 ) { best = i; break; }
 		if( best < 0 || sAge[i] < sAge[best] ) best = i;
 	}
-	if( sDirty & ( 1 << best ) ) { STL( 4 + best, Off( sSlot[best] ), Bank( sSlot[best] ) ); sDirty &= ~( 1 << best ); }
+	if( sDirty & ( 1 << best ) ) { STL( SR( best ), Off( sSlot[best] ), Bank( sSlot[best] ) ); sDirty &= ~( 1 << best ); }
 	sSlot[best] = -1; sAge[best] = ++sTick; sPin |= 1 << best;
 	return best;
 }
 static int Get( int m )		// registre SH4 contenant le mot bas de m
 {
-	for( int i = 0; i < 4; i++ )
-		if( sSlot[i] == m ) { sAge[i] = ++sTick; sPin |= 1 << i; return 4 + i; }
+	for( int i = 0; i < NSLOT; i++ )
+		if( sSlot[i] == m ) { sAge[i] = ++sTick; sPin |= 1 << i; return SR( i ); }
 	int s = AllocSlot();
 	sSlot[s] = m;
-	if( m == 0 ) MOVI( 0, 4 + s );
-	else if( sKnown[m] && (s32)sConst[m] >= -128 && (s32)sConst[m] <= 127 ) MOVI( sConst[m], 4 + s );
-	else LDL( Off( m ), Bank( m ), 4 + s );
-	return 4 + s;
+	if( m == 0 ) MOVI( 0, SR( s ) );
+	else if( sKnown[m] && (s32)sConst[m] >= -128 && (s32)sConst[m] <= 127 ) MOVI( sConst[m], SR( s ) );
+	else LDL( Off( m ), Bank( m ), SR( s ) );
+	return SR( s );
 }
-static int New()	{ return 4 + AllocSlot(); }
+static int New()	{ return SR( AllocSlot() ); }
 static void Set( int m, int reg, int hi )
 {
-	for( int i = 0; i < 4; i++ ) if( sSlot[i] == m && i != reg - 4 ) { sSlot[i] = -1; sDirty &= ~( 1 << i ); }
-	if( m == 0 ) { sSlot[ reg - 4 ] = -1; sDirty &= ~( 1 << ( reg - 4 ) ); return; }
-	sSlot[ reg - 4 ] = m; sHi[m] = hi; sVer[m] = 0; sKnown[m] = 0;
-	sDirty |= 1 << ( reg - 4 );					// ecrit plus tard (sortie, eviction)
+	for( int i = 0; i < NSLOT; i++ ) if( sSlot[i] == m && i != RS( reg ) ) { sSlot[i] = -1; sDirty &= ~( 1 << i ); }
+	if( m == 0 ) { sSlot[ RS( reg ) ] = -1; sDirty &= ~( 1 << RS( reg ) ); return; }
+	sSlot[ RS( reg ) ] = m; sHi[m] = hi; sVer[m] = 0; sKnown[m] = 0;
+	sDirty |= 1 << RS( reg );					// ecrit plus tard (sortie, eviction)
 }
 static void FlushLow()
 {
-	for( int i = 0; i < 4; i++ )
-		if( sDirty & ( 1 << i ) ) STL( 4 + i, Off( sSlot[i] ), Bank( sSlot[i] ) );
+	for( int i = 0; i < NSLOT; i++ )
+		if( sDirty & ( 1 << i ) ) STL( SR( i ), Off( sSlot[i] ), Bank( sSlot[i] ) );
 	sDirty = 0;
 }
 // k31 : registre contenant -31 (shad : extension de signe en 1 instruction), ou -1
@@ -158,7 +165,7 @@ static void FlushHiReg( int m, u8 * hi, bool cached, int k31 = -1 )
 	if( hi[m] == HI_SIGN )
 	{
 		int s = -1;
-		if( cached ) for( int i = 0; i < 4; i++ ) if( sSlot[i] == m ) s = 4 + i;
+		if( cached ) for( int i = 0; i < NSLOT; i++ ) if( sSlot[i] == m ) s = SR( i );
 		if( s >= 0 ) MOV( s, 1 ); else LDL( Off( m ), Bank( m ), 1 );
 		if( k31 >= 0 ) E( 0x410C | ( k31 << 4 ) );	// shad k31,r1
 		else { E( 0x4100 ); E( 0x311A ); }			// shll r1 ; subc r1,r1
@@ -189,7 +196,7 @@ static void LoadHi( int m, int n )		// mot haut -> r_n (r1 a r3)
 static void Forget()
 {
 	sDirty = 0;
-	for( int i = 0; i < 4; i++ ) sSlot[i] = -1;
+	for( int i = 0; i < NSLOT; i++ ) sSlot[i] = -1;
 	for( int i = 0; i < 8; i++ ) sFSlot[i] = -1;
 }
 
@@ -232,9 +239,19 @@ static void SlowUnlessT( u32 pc, int n )
 {
 	E( 0x8901 );								// bt +1 instruction apres le nop
 	SStub & s = sStub[ sNStub++ ];
-	s.at = sP; s.pc = pc; s.n = n; memcpy( s.hi, sHi, 32 ); s.dirty = sDirty; memcpy( s.slot, sSlot, sizeof( sSlot ) );
+	s.at = sP; s.pc = pc; s.n = n; memcpy( s.hi, sHi, 32 ); s.dirty = sDirty; memcpy( s.slot, sSlot, sizeof( sSlot ) ); s.link = 0;
 	E( 0xA000 ); NOP();
 }
+// Sortie laterale liee (branche prise au milieu d'un bloc etendu) : saute si T == t ;
+// l'etat (registres sales, mots hauts) est vide dans le stub, hors du chemin principal
+static void SideExit( u32 target, int n, bool t )
+{
+	E( t ? 0x8B01 : 0x8901 );
+	SStub & s = sStub[ sNStub++ ];
+	s.at = sP; s.pc = target; s.n = n; memcpy( s.hi, sHi, 32 ); s.dirty = sDirty; memcpy( s.slot, sSlot, sizeof( sSlot ) ); s.link = 1;
+	E( 0xA000 ); NOP();
+}
+static void ExitLink( u32 pc, int n );
 static void EmitStubs()
 {
 	for( int i = 0; i < sNStub; i++ )
@@ -242,8 +259,9 @@ static void EmitStubs()
 		PoolCheck( false );
 		SStub & s = sStub[i];
 		Patch12( s.at );
-		for( int i = 0; i < 4; i++ ) if( s.dirty & ( 1 << i ) ) STL( 4 + i, Off( s.slot[i] ), Bank( s.slot[i] ) );
+		for( int i = 0; i < NSLOT; i++ ) if( s.dirty & ( 1 << i ) ) STL( SR( i ), Off( s.slot[i] ), Bank( s.slot[i] ) );
 		FlushHiAll( s.hi, false );
+		if( s.link ) { ExitLink( s.pc, s.n ); continue; }
 		Lit( s.pc, 4 );
 		Lit( sExit[ s.n < 0 ? K_EVENT : K_INTERP ], 1 );
 		JMP( 1 );
@@ -666,7 +684,8 @@ static bool Cond( u32 op )
 	return true;
 }
 
-static bool Branch( u32 op, u32 ds, u32 pc, int n )
+static bool sExtend;		// le bloc peut continuer apres une branche conditionnelle
+static int Branch( u32 op, u32 ds, u32 pc, int n )
 {
 	const u32 o = op >> 26;
 	const bool isJr = o == 0, isJ = o == 2 || o == 3;
@@ -725,6 +744,9 @@ static bool Branch( u32 op, u32 ds, u32 pc, int n )
 		pol = Cond( op );
 		E( 0x0029 ); STL( 0, 0, 15 );
 		Op( ds, pc, n );
+#ifndef DC_NOEXTEND
+		if( sExtend ) { LDL( 0, 15, 0 ); E( 0x2008 ); SideExit( target, n + 2, !pol ); return 2; }
+#endif
 		FlushHi();
 		LDL( 0, 15, 0 ); E( 0x2008 );			// tst r0,r0 : T inverse
 		pol = !pol;
@@ -732,6 +754,9 @@ static bool Branch( u32 op, u32 ds, u32 pc, int n )
 	else
 	{
 		Op( ds, pc, n );
+#ifndef DC_NOEXTEND
+		if( sExtend ) { pol = Cond( op ); SideExit( target, n + 2, pol ); return 2; }
+#endif
 		FlushHi();
 		pol = Cond( op );
 	}
@@ -837,7 +862,16 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 		PoolCheck( true );
 		if( IsBranch( op ) )
 		{
-			if( Branch( op, ip[n + 1], pc, n ) ) { sPage[ ( ( pc + 4 ) >> 12 ) & 1023 ] = 1; break; }
+			sExtend = n + 2 < JIT_MAXOPS - 4 && sNStub < 36;
+			int br = Branch( op, ip[n + 1], pc, n );
+			if( br == 2 )
+			{
+				n += 2; pc += 8;
+				sPage[ ( pc >> 12 ) & 1023 ] = 1;
+				sNExt++;
+				continue;
+			}
+			if( br ) { sPage[ ( ( pc + 4 ) >> 12 ) & 1023 ] = 1; break; }
 			goto stop;
 		}
 		if( !Class( op ) ) goto stop;
@@ -932,7 +966,7 @@ u32 gJitUs = 0, gJitOps = 0;
 void Dynarec_Stats()
 {
 	dbgio_printf( "[JIT] temps=%lums ops=%luk\n", gJitUs / 100000, gJitOps / 1000 / COUNTER_INCREMENT_PER_OP ); gJitUs = gJitOps = 0;
-	dbgio_printf( "[JIT] ratees: interp=%lu present=%lu absent=%lu\n", SH4::sMissKind[0], SH4::sMissKind[1], SH4::sMissKind[2] ); memset( SH4::sMissKind, 0, sizeof( SH4::sMissKind ) );
+	dbgio_printf( "[JIT] ratees: interp=%lu present=%lu absent=%lu etendus=%lu\n", SH4::sMissKind[0], SH4::sMissKind[1], SH4::sMissKind[2], SH4::sNExt ); memset( SH4::sMissKind, 0, sizeof( SH4::sMissKind ) );
 	dbgio_printf( "[JIT] blocs=%lu vidages=%lu interp=%lu liens=%lu ratees=%lu octets=%lu\n", SH4::sBlocks, SH4::sFlushes, SH4::sInterp, SH4::sLinks, SH4::sMiss, (u32)( (u8 *)SH4::sP - SH4::sBuf ) );
 	for( int k = 0; k < 6; k++ )
 	{
