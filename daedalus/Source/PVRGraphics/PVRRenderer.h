@@ -258,6 +258,7 @@ protected:
 	long m_nVPHeight;
 	f32 m_fVPsx, m_fVPsy, m_fVPtx, m_fVPty;
 	u32 m_dwAlphaRef;
+	void UpdateCombinerFull();
 	f32 m_fScX0, m_fScY0, m_fScX1, m_fScY1;
 	u32 ScissorTris( N64VERTEX * & v, u32 count );
 	u32 VertexAlphaOut( const N64VERTEX & v ) const;

@@ -1,4 +1,4 @@
-# DaedalusDC, version de travail 7
+# DaedalusDC, version de travail 8
 
 Emulateur Nintendo 64 pour Dreamcast. Base : DaedalusDC R8 de Simpson474 (2008),
 d'apres Daedalus PSP de StrmnNrmn. Son HLE d'Azimer / StrmnNrmn (DaedalusX64).
@@ -56,6 +56,19 @@ KallistiOS (gcc 14) avec libparallax, libkmg, libvorbis, libogg et zlib (kos-por
   de 4 blocs, et cache qui prend toute la memoire libre (environ 4,5 Mo au lieu de 2).
   Zelda arrive au titre en quelques secondes au lieu d'environ 50.
 - Son : melangeur ENVMIXER3 rapide quand le volume ne change pas (resultat identique)
+
+## Nouveautes de la version 8 (optimisations)
+- Son : le flux AICA est rempli par le fil principal. Sous KOS 2.x, le PowerVR
+  garde le verrou des store queues pendant toute une liste de rendu : le fil son
+  a part restait bloque pendant le dessin de chaque image. Tampon AICA de 100 ms.
+- Son : ENVMIXER2 (Zelda) specialise par variantes, environ 20 % plus rapide ;
+  voix muettes sautees ; filtre FILTER2 avec l'instruction mac.w du SH4
+  (resultats identiques bit a bit a l'ancienne version, verifies)
+- Rendu : combineur mis en cache, en-tete PowerVR recompile seulement s'il change,
+  faces cachees eliminees des le CPU (moins de triangles envoyes) : environ
+  15 % de temps de rendu en moins dans Zelda
+- Limite : dans Zelda, le recompilateur CPU (environ un tiers du temps) et le
+  son (environ un quart) restent les plus gros postes.
 
 ## Nouveautes de la version 7
 - Textures : repetition et miroir selon le masque N64 (visage de Pikachu, fourrure

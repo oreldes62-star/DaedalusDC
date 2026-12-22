@@ -21,6 +21,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "stdafx.h"
+#ifdef DC_GFXPROF
+#include <arch/timer.h>
+extern u64 gGfxProfNs[8]; extern u32 gGfxProfDepth;
+extern u32 gGfxProfCnt[8];
+struct GfxProfScope { int k; u64 t; GfxProfScope( int kk ) : k( kk ) { t = gGfxProfDepth++ ? 0 : timer_ns_gettime64(); } ~GfxProfScope() { if( !--gGfxProfDepth ) gGfxProfNs[k] += timer_ns_gettime64() - t; else if( t ) {} } };
+#endif
+
 #include <kos/dbgio.h>
 #include "Core/FrontDC.h"
 
@@ -568,6 +575,10 @@ const TextureInfo & CRDPStateManager::GetTextureInfo( u32 idx ) const
 
 CTexture * CRDPStateManager::GetTexture( u32 idx, const TextureInfo & ti ) const
 {
+#ifdef DC_GFXPROF
+	GfxProfScope _gps( 0 );
+#endif
+
 	if( mLastTextureValid )
 	{
 		if( ti.IsEqual( mLastTextureInfo ) )

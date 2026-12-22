@@ -116,10 +116,12 @@ inline void Audio_Ucode_Detect(OSTask *pTask) {
 #ifdef DC_AUDPROF
 #include <arch/timer.h>
 #include <kos/dbgio.h>
-u64 gAudCmdNs[32]; u32 gAudCmdN[32];
+u64 gAudCmdNs[32]; u32 gAudCmdN[32]; u32 gEnv2Stat[4]; u32 gFiltChk[2];
 void Audio_ProfDump()
 {
   for( int i = 0; i < 32; i++ ) if( gAudCmdN[i] ) dbgio_printf( "AUDP %02x n=%lu ms=%lu\n", i, (unsigned long)gAudCmdN[i], (unsigned long)( gAudCmdNs[i] / 1000000 ) );
+  dbgio_printf( "FILTCHK n=%lu err=%lu\n", gFiltChk[0], gFiltChk[1] );
+  dbgio_printf( "ENV2 n=%lu const=%lu muet=%lu sansaux=%lu\n", gEnv2Stat[0], gEnv2Stat[1], gEnv2Stat[2], gEnv2Stat[3] ); memset( gEnv2Stat, 0, sizeof( gEnv2Stat ) );
   memset( gAudCmdNs, 0, sizeof( gAudCmdNs ) ); memset( gAudCmdN, 0, sizeof( gAudCmdN ) );
 }
 #endif

@@ -4,6 +4,14 @@
 #include <stdlib.h>
 #include <assert.h>
 #include "stdafx.h"
+#ifdef DC_GFXPROF
+#include <arch/timer.h>
+extern u64 gGfxProfNs[8]; extern u32 gGfxProfDepth;
+struct GfxProfAlways { int k; u64 t; GfxProfAlways( int kk ) : k( kk ) { t = timer_ns_gettime64(); } ~GfxProfAlways() { gGfxProfNs[k] += timer_ns_gettime64() - t; } };
+extern u32 gGfxProfCnt[8];
+struct GfxProfScope { int k; u64 t; GfxProfScope( int kk ) : k( kk ) { t = gGfxProfDepth++ ? 0 : timer_ns_gettime64(); } ~GfxProfScope() { if( !--gGfxProfDepth ) gGfxProfNs[k] += timer_ns_gettime64() - t; else if( t ) {} } };
+#endif
+
 #include "Core/FrontDC.h"
 #include "Core/CPU.h"
 #include "ultra_gbi.h"
@@ -564,7 +572,30 @@ static inline f32 CombIn( u32 sel, int ch, f32 comb, f32 t, f32 sh, const f32 * 
 	return other;
 }
 
+// Cache du combineur : le calcul ne depend que du mux, des couleurs prim/env,
+// du type de cycle et de la presence d'une texture
+struct CombCacheEntry { u32 m0, m1, prim, env, flags; bool valid, texAlpha, useOffset, useTexture; int combine; s32 k[16]; };
+static CombCacheEntry sCombCache[ 64 ];
+
 void PVRRenderer::UpdateCombiner()
+{
+	const bool useTex = m_bTextureEnable && m_lpsTexture != NULL;
+	const u32 flags = ( useTex ? 1 : 0 ) | ( (u32)gRDPOtherMode.cycle_type << 1 );
+	const u32 h = ( gRDPMux.cmd0 ^ ( gRDPMux.cmd1 * 7 ) ^ ( m_dwPrimitiveColor * 13 ) ^ ( m_dwEnvColor * 31 ) ^ flags );
+	CombCacheEntry & e = sCombCache[ ( h ^ ( h >> 6 ) ^ ( h >> 12 ) ^ ( h >> 18 ) ^ ( h >> 24 ) ) & 63 ];
+	if( e.valid && e.m0 == gRDPMux.cmd0 && e.m1 == gRDPMux.cmd1 && e.prim == m_dwPrimitiveColor && e.env == m_dwEnvColor && e.flags == flags )
+	{
+		mTexAlpha = e.texAlpha; mUseOffset = e.useOffset; mUseTexture = e.useTexture; mCombine = e.combine;
+		for( int c = 0; c < 4; c++ ) { kMul0[c] = e.k[c]; kMul1[c] = e.k[4+c]; kOfs0[c] = e.k[8+c]; kOfs1[c] = e.k[12+c]; }
+		return;
+	}
+	UpdateCombinerFull();
+	e.valid = true; e.m0 = gRDPMux.cmd0; e.m1 = gRDPMux.cmd1; e.prim = m_dwPrimitiveColor; e.env = m_dwEnvColor; e.flags = flags;
+	e.texAlpha = mTexAlpha; e.useOffset = mUseOffset; e.useTexture = mUseTexture; e.combine = mCombine;
+	for( int c = 0; c < 4; c++ ) { e.k[c] = kMul0[c]; e.k[4+c] = kMul1[c]; e.k[8+c] = kOfs0[c]; e.k[12+c] = kOfs1[c]; }
+}
+
+void PVRRenderer::UpdateCombinerFull()
 {
 	mTexAlpha = true; mUseOffset = false;
 	mUseTexture = m_bTextureEnable && m_lpsTexture != NULL;
@@ -710,6 +741,9 @@ inline void PVRRenderer::WriteVertex( pvr_vertex_t * d, const N64VERTEX * v, u32
 
 void PVRRenderer::RecompileHeader()
 {
+#ifdef DC_GFXPROF
+	GfxProfAlways _gpa( 4 ); gGfxProfCnt[4]++;
+#endif
     // Alpha-Blending bzw. Alpha-Test-Status aktualisieren
     InitBlendMode();
     UpdateCombiner();
@@ -773,8 +807,13 @@ void PVRRenderer::RecompileHeader()
 		cxt.txr.alpha = mTexAlpha ? PVR_TXRALPHA_ENABLE : PVR_TXRALPHA_DISABLE;
 	}
 
-    // Header kompilieren
+    // Header kompilieren (sauf si le contexte n'a pas change)
+	static pvr_poly_cxt_t sLastCxt;
+	static bool sLastValid = false;
+	if( sLastValid && memcmp( &sLastCxt, &cxt, sizeof( cxt ) ) == 0 )
+		return;
 	pvr_poly_compile(&hdr, &cxt);
+	sLastCxt = cxt; sLastValid = true;
 }
 
 bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVector2 & uv0, const tVector2 & uv1 )
@@ -967,6 +1006,10 @@ inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu
 // Don't inline - it's too big with the transform macros
 void PVRRenderer::SetNewVertexInfo(u32 dwAddress, u32 dwV0, u32 dwNum)
 {
+#ifdef DC_GFXPROF
+	GfxProfScope _gps( 1 );
+#endif
+
 	static matrix_t	mvp __attribute__((aligned(32)));
 	static matrix_t	mv __attribute__((aligned(32)));
 	const FiddledVtx * vert = (const FiddledVtx *)(g_pu8RamBase + dwAddress);
@@ -1219,6 +1262,28 @@ void PVRRenderer::ClipN64Vertices(N64VERTEX *v, u32 dwV[])
 
 bool PVRRenderer::AddTri(u32 dwV0, u32 dwV1, u32 dwV2)
 {
+#ifdef DC_GFXPROF
+	GfxProfScope _gps( 3 );
+#endif
+
+	// Early out - Ist kein Vertex des Dreiecks auf dem Bildschirm dann abbrechen
+    if( m_fDist[dwV0] <= 0.0f && m_fDist[dwV1] <= 0.0f && m_fDist[dwV2] <= 0.0f )
+        return false;
+
+	// Faces cachees eliminees des le CPU (triangle entierement devant la camera) :
+	// evite de transmettre au PowerVR des triangles qu'il rejetterait
+	if( ( m_bCullFront || m_bCullBack ) && m_fRHW[dwV0] > 0.0f && m_fRHW[dwV1] > 0.0f && m_fRHW[dwV2] > 0.0f &&
+		m_fDist[dwV0] > 0.0f && m_fDist[dwV1] > 0.0f && m_fDist[dwV2] > 0.0f )
+	{
+		const f32 x0 = m_vecProjected[dwV0].x, y0 = m_vecProjected[dwV0].y;
+		const f32 x1 = m_vecProjected[dwV1].x, y1 = m_vecProjected[dwV1].y;
+		const f32 x2 = m_vecProjected[dwV2].x, y2 = m_vecProjected[dwV2].y;
+		f32 area = ( x1 - x0 ) * ( y2 - y0 ) - ( x2 - x0 ) * ( y1 - y0 );	// repere NDC (y vers le haut)
+		if( m_fVPsx * m_fVPsy < 0.0f ) area = -area;						// viewport miroir
+		if( m_bCullBack && area < 0.0f ) return false;
+		if( m_bCullFront && area > 0.0f ) return false;
+	}
+
     if (m_bTextureEnable)
 	{
 		// Add to textured, lit buffer
@@ -1235,10 +1300,6 @@ bool PVRRenderer::AddTri(u32 dwV0, u32 dwV1, u32 dwV2)
 		InitLitVertex(m_ucClipBuffer[2], dwV2);
 	}
 	
-	// Early out - Ist kein Vertex des Dreiecks auf dem Bildschirm dann abbrechen
-    if( m_fDist[dwV0] <= 0.0f && m_fDist[dwV1] <= 0.0f && m_fDist[dwV2] <= 0.0f )
-        return false;
-	
 	// Vertices mit dem Sutherland-Hodgeman-Algorithmus an der ZNear-Plane clippen
     u32 dwV[] = {dwV0, dwV1, dwV2};
 	ClipN64Vertices(m_ucClipBuffer, dwV);
@@ -1247,6 +1308,9 @@ bool PVRRenderer::AddTri(u32 dwV0, u32 dwV1, u32 dwV2)
 
 void PVRRenderer::StoreTris(N64VERTEX *v, u32 count)
 {
+#ifdef DC_GFXPROF
+	GfxProfAlways _gpa( 6 ); gGfxProfCnt[6] += count;
+#endif
     // Sicherstellen, dass die Vertices noch in den VertexBuffer passen
     assert_msg(((m_pVertexBufferPtr - m_pVertexBuffer) + sizeof(pvr_poly_hdr_t) + count * 3 * sizeof(pvr_vertex_t)) < TR_BUFFER_SIZE, "Transparente Vertices können nicht mehr gespeichert werden");
 
@@ -1270,6 +1334,9 @@ void PVRRenderer::StoreTris(N64VERTEX *v, u32 count)
 
 inline void PVRRenderer::FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v, u32 count)
 {
+#ifdef DC_GFXPROF
+	GfxProfAlways _gpa( 5 ); gGfxProfCnt[5] += count;
+#endif
 	for( u32 i = 0; i + 2 < count; i += 3, v += 3 )
 		for( int k = 0; k < 3; k++ )
 		{
@@ -1363,6 +1430,10 @@ u32 PVRRenderer::ScissorTris( N64VERTEX * & v, u32 count )
 
 void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 {
+#ifdef DC_GFXPROF
+	GfxProfScope _gps( 2 );
+#endif
+
     count = ScissorTris( v, count );
     // Sans Z-buffer, la N64 dessine dans l'ordre d'envoi. Le PowerVR trie par
     // profondeur : on donne a ces triangles une profondeur qui suit l'ordre,

@@ -31,7 +31,7 @@ static int bufsize_for_rate(uint32 freq)
 {
 	/* 50 ms of 16-bit samples per channel. The emulation-driven ring in
 	   main.cpp holds ~2 video frames ahead of it. */
-	int bytes = (int) (freq / 20) * 2;
+	int bytes = (int) (freq / 10) * 2;	/* 100 ms : rempli par le fil principal a chaque envoi du jeu */
 	bytes = (bytes + 1023) & ~1023;
 	if (bytes < 2048)
 		bytes = 2048;

@@ -49,105 +49,48 @@ void FILTER2(AudioHLECommand command) {
     a = (lutt5[x] + lutt6[x]) >> 1;
     lutt5[x] = lutt6[x] = (short)a;
   }
-  short *inp1, *inp2;
-  s32 out1[8];
-  s16 outbuff[0x3c0], *outp;
-  u32 inPtr = (u32)(command.cmd0 & 0xffff);
-  inp1 = (short *)(save);
-  outp = outbuff;
-  inp2 = (short *)(gAudioHLEState.Buffer + inPtr);
-  for (int x = 0; x < cnt; x += 0x10) {
-    out1[1] = inp1[0] * lutt6[6];
-    out1[1] += inp1[3] * lutt6[7];
-    out1[1] += inp1[2] * lutt6[4];
-    out1[1] += inp1[5] * lutt6[5];
-    out1[1] += inp1[4] * lutt6[2];
-    out1[1] += inp1[7] * lutt6[3];
-    out1[1] += inp1[6] * lutt6[0];
-    out1[1] += inp2[1] * lutt6[1]; // 1
-
-    out1[0] = inp1[3] * lutt6[6];
-    out1[0] += inp1[2] * lutt6[7];
-    out1[0] += inp1[5] * lutt6[4];
-    out1[0] += inp1[4] * lutt6[5];
-    out1[0] += inp1[7] * lutt6[2];
-    out1[0] += inp1[6] * lutt6[3];
-    out1[0] += inp2[1] * lutt6[0];
-    out1[0] += inp2[0] * lutt6[1];
-
-    out1[3] = inp1[2] * lutt6[6];
-    out1[3] += inp1[5] * lutt6[7];
-    out1[3] += inp1[4] * lutt6[4];
-    out1[3] += inp1[7] * lutt6[5];
-    out1[3] += inp1[6] * lutt6[2];
-    out1[3] += inp2[1] * lutt6[3];
-    out1[3] += inp2[0] * lutt6[0];
-    out1[3] += inp2[3] * lutt6[1];
-
-    out1[2] = inp1[5] * lutt6[6];
-    out1[2] += inp1[4] * lutt6[7];
-    out1[2] += inp1[7] * lutt6[4];
-    out1[2] += inp1[6] * lutt6[5];
-    out1[2] += inp2[1] * lutt6[2];
-    out1[2] += inp2[0] * lutt6[3];
-    out1[2] += inp2[3] * lutt6[0];
-    out1[2] += inp2[2] * lutt6[1];
-
-    out1[5] = inp1[4] * lutt6[6];
-    out1[5] += inp1[7] * lutt6[7];
-    out1[5] += inp1[6] * lutt6[4];
-    out1[5] += inp2[1] * lutt6[5];
-    out1[5] += inp2[0] * lutt6[2];
-    out1[5] += inp2[3] * lutt6[3];
-    out1[5] += inp2[2] * lutt6[0];
-    out1[5] += inp2[5] * lutt6[1];
-
-    out1[4] = inp1[7] * lutt6[6];
-    out1[4] += inp1[6] * lutt6[7];
-    out1[4] += inp2[1] * lutt6[4];
-    out1[4] += inp2[0] * lutt6[5];
-    out1[4] += inp2[3] * lutt6[2];
-    out1[4] += inp2[2] * lutt6[3];
-    out1[4] += inp2[5] * lutt6[0];
-    out1[4] += inp2[4] * lutt6[1];
-
-    out1[7] = inp1[6] * lutt6[6];
-    out1[7] += inp2[1] * lutt6[7];
-    out1[7] += inp2[0] * lutt6[4];
-    out1[7] += inp2[3] * lutt6[5];
-    out1[7] += inp2[2] * lutt6[2];
-    out1[7] += inp2[5] * lutt6[3];
-    out1[7] += inp2[4] * lutt6[0];
-    out1[7] += inp2[7] * lutt6[1];
-
-    out1[6] = inp2[1] * lutt6[6];
-    out1[6] += inp2[0] * lutt6[7];
-    out1[6] += inp2[3] * lutt6[4];
-    out1[6] += inp2[2] * lutt6[5];
-    out1[6] += inp2[5] * lutt6[2];
-    out1[6] += inp2[4] * lutt6[3];
-    out1[6] += inp2[7] * lutt6[0];
-    out1[6] += inp2[6] * lutt6[1];
-
-    // XXXX correct?
-    outp[1] = /*CLAMP*/ s16((out1[1] + 0x4000) >> 0xF);
-    outp[0] = /*CLAMP*/ s16((out1[0] + 0x4000) >> 0xF);
-    outp[3] = /*CLAMP*/ s16((out1[3] + 0x4000) >> 0xF);
-    outp[2] = /*CLAMP*/ s16((out1[2] + 0x4000) >> 0xF);
-    outp[5] = /*CLAMP*/ s16((out1[5] + 0x4000) >> 0xF);
-    outp[4] = /*CLAMP*/ s16((out1[4] + 0x4000) >> 0xF);
-    outp[7] = /*CLAMP*/ s16((out1[7] + 0x4000) >> 0xF);
-    outp[6] = /*CLAMP*/ s16((out1[6] + 0x4000) >> 0xF);
-    inp1 = inp2;
-    inp2 += 8;
-    outp += 8;
+  // FIR 8 coefficients en ordre logique (les echantillons sont ranges par
+  // paires inversees). Sur SH4 : 8 instructions mac.w par sortie.
+  // Identique bit a bit a l'ancienne version (verifie hors console).
+  const u32 inPtr = (u32)(command.cmd0 & 0xffff);
+  const int blocks = (cnt + 15) >> 4;
+  const int nsamp = blocks * 8;
+  s16 L[0x3c0 + 16] __attribute__((aligned(4)));
+  s16 R[8] __attribute__((aligned(4)));
+  s16 outbuff[0x3c0 + 8] __attribute__((aligned(4)));
+  for (int k = 0; k < 8; k++) R[k] = lutt6[(7 - k) ^ 1];
+  {
+    const u16 *src = (const u16 *)save;		// bloc precedent
+    for (int j = 0; j < 8; j++) L[j] = (s16)src[j ^ 1];
+    const u16 *in = (const u16 *)(gAudioHLEState.Buffer + inPtr);
+    for (int j = 0; j < nsamp; j++) L[8 + j] = (s16)in[j ^ 1];
   }
-  //			memmove (rdram+(command.cmd1&0xFFFFFF), dmem+0xFB0,
-  // 0x20);
-  // std::copy(outbuff, gAudioHLEState.Buffer + (command.cmd0 & 0xffff) );
-  // std::copy(inp2 - 8, save, 0x10);
-  memmove(save, inp2 - 8, 0x10);
-  memmove(gAudioHLEState.Buffer + (command.cmd0 & 0xffff), outbuff, cnt);
+#if defined(__SH4__) || defined(__sh__)
+  __asm__ volatile("clrs");
+  for (int n = 0; n < nsamp; n++) {
+    const s16 *pa = &L[n + 1], *pb = R;
+    s32 acc;
+    __asm__ volatile(
+        "clrmac\n\t"
+        "mac.w @%1+,@%2+\n\tmac.w @%1+,@%2+\n\tmac.w @%1+,@%2+\n\tmac.w @%1+,@%2+\n\t"
+        "mac.w @%1+,@%2+\n\tmac.w @%1+,@%2+\n\tmac.w @%1+,@%2+\n\tmac.w @%1+,@%2+\n\t"
+        "sts macl,%0"
+        : "=r"(acc), "+r"(pa), "+r"(pb) : "m"(L[0]), "m"(R[0]) : "macl", "mach");
+    outbuff[n ^ 1] = (s16)((acc + 0x4000) >> 0xF);
+#ifdef DC_FILTCHK
+    { extern u32 gFiltChk[2]; s32 c = 0; for (int k = 0; k < 8; k++) c += (s32)L[n + 1 + k] * (s32)R[k];
+      gFiltChk[0]++; if (c != acc) gFiltChk[1]++; }
+#endif
+  }
+#else
+  for (int n = 0; n < nsamp; n++) {
+    s32 acc = 0;
+    for (int k = 0; k < 8; k++) acc += (s32)L[n + 1 + k] * (s32)R[k];
+    outbuff[n ^ 1] = (s16)((acc + 0x4000) >> 0xF);
+  }
+#endif
+  memmove(save, gAudioHLEState.Buffer + inPtr + (nsamp - 8) * 2, 0x10);
+  memmove(gAudioHLEState.Buffer + inPtr, outbuff, cnt);
 }
 
 void POLEF(AudioHLECommand command )

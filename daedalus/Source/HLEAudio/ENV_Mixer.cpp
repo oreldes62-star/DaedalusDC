@@ -61,6 +61,67 @@ void ENVMIXER_GE(AudioHLECommand command [[maybe_unused]]) {
   // Not implemented
 }
 
+
+//*****************************************************************************
+// Boucle d'ENVMIXER2 specialisee (DC)
+//*****************************************************************************
+static inline s16 Sat16(s32 t) { return (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t); }
+
+template <bool SW, int X0, int X1, int X2, int X3>
+static void EnvMix2Loop(s16 *buffs3, s16 *bufft6, s16 *bufft7, s16 *buffs0, s16 *buffs1,
+                        s32 count, u32 adder, int groups) {
+  while (count > 0) {
+    for (int g = 0; g < groups; g++) {
+      const s32 ea = env[g], eb = env[2 + g], ec = env[4 + g];
+      s16 *p3 = buffs3 + g * 8, *p6 = bufft6 + g * 8, *p7 = bufft7 + g * 8;
+      s16 *p0 = buffs0 + g * 8, *p1 = buffs1 + g * 8;
+#define EM2_STEP(k)                                                      \
+      {                                                                  \
+        const s32 in = p3[k];                                            \
+        const s32 v9 = (s16)((in * ea) >> 16) ^ X0;                      \
+        const s32 v10 = (s16)((in * eb) >> 16) ^ X1;                     \
+        const s32 w9 = (s16)(((s32)(s16)v9 * ec) >> 16) ^ X2;            \
+        const s32 w10 = (s16)(((s32)(s16)v10 * ec) >> 16) ^ X3;          \
+        p6[k] = Sat16(p6[k] + (s16)v9);                                  \
+        p7[k] = Sat16(p7[k] + (s16)v10);                                 \
+        if (!SW) {                                                       \
+          p0[k] = Sat16(p0[k] + (s16)w9);                                \
+          p1[k] = Sat16(p1[k] + (s16)w10);                               \
+        } else {                                                         \
+          p0[k] = Sat16(p0[k] + (s16)w10);                               \
+          p1[k] = Sat16(p1[k] + (s16)w9);                                \
+        }                                                                \
+      }
+      for (int pr = 0; pr < 4; pr++) {
+        EM2_STEP(1)
+        EM2_STEP(0)
+        p3 += 2; p6 += 2; p7 += 2; p0 += 2; p1 += 2;
+      }
+#undef EM2_STEP
+    }
+    bufft6 += adder;
+    bufft7 += adder;
+    buffs0 += adder;
+    buffs1 += adder;
+    buffs3 += adder;
+    count -= adder;
+    env[0] = Sample_Mask(env[0] + gEnv_s5);
+    env[1] = Sample_Mask(env[1] + gEnv_s5);
+    env[2] = Sample_Mask(env[2] + gEnv_s6);
+    env[3] = Sample_Mask(env[3] + gEnv_s6);
+    env[4] = Sample_Mask(env[4] + gEnv_t3);
+    env[5] = Sample_Mask(env[5] + gEnv_t3);
+  }
+}
+
+typedef void (*EnvMix2Fn)(s16 *, s16 *, s16 *, s16 *, s16 *, s32, u32, int);
+#define EM2(sw, a, b, c, d) EnvMix2Loop<sw, (a) ? -1 : 0, (b) ? -1 : 0, (c) ? -4 : 0, (d) ? -2 : 0>
+#define EM2_4(sw, a, b) EM2(sw, a, b, 0, 0), EM2(sw, a, b, 0, 1), EM2(sw, a, b, 1, 0), EM2(sw, a, b, 1, 1)
+static const EnvMix2Fn gEnvMix2Fn[32] = {
+  EM2_4(false, 0, 0), EM2_4(false, 0, 1), EM2_4(false, 1, 0), EM2_4(false, 1, 1),
+  EM2_4(true, 0, 0), EM2_4(true, 0, 1), EM2_4(true, 1, 0), EM2_4(true, 1, 1),
+};
+
 void ENVMIXER2(AudioHLECommand command) {
   // fprintf (dfile, "ENVMIXER: cmd0 = %08X, cmd1 = %08X\n", command.cmd0,
   // command.cmd1);
@@ -97,49 +158,20 @@ void ENVMIXER2(AudioHLECommand command) {
     gEnv_t3 = 0;
   }
 
-  // Version rapide : destinations choisies une fois, saturation sans appel,
-  // meme ordre d'ecriture que l'original (x^1). Resultat identique bit a bit.
+  // Version rapide : boucle specialisee (template) selon les masques
+  // d'inversion et l'ordre des sorties : moins de registres, pas de
+  // relecture sur la pile. Meme ordre d'ecriture que l'original (x^1),
+  // resultat identique bit a bit (verifie sur 20000 cas).
   const bool swap01 = (command.cmd0 & 0x10) != 0;
-  const s32 x0 = v2[0], x1 = v2[1], x2 = v2[2], x3 = v2[3];
   const int groups = isMKABI ? 1 : 2;
 
-  while (count > 0) {
-    for (int g = 0; g < groups; g++) {
-      const s32 ea = env[g], eb = env[2 + g], ec = env[4 + g];
-      const int base = g * 8;
-      for (int x = base; x < base + 8; x++) {
-        const int i = x ^ 1;
-        const s32 in = buffs3[i];
-        s32 v9 = (s16)((in * ea) >> 16) ^ x0;
-        s32 v10 = (s16)((in * eb) >> 16) ^ x1;
-        s32 t;
-        t = bufft6[i] + v9;  bufft6[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
-        t = bufft7[i] + v10; bufft7[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
-        v9 = (s16)(((s32)(s16)v9 * ec) >> 16) ^ x2;
-        v10 = (s16)(((s32)(s16)v10 * ec) >> 16) ^ x3;
-        // ordre original : buffs0 puis buffs1
-        if (!swap01) {
-          t = buffs0[i] + (s16)v9;  buffs0[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
-          t = buffs1[i] + (s16)v10; buffs1[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
-        } else {
-          t = buffs0[i] + (s16)v10; buffs0[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
-          t = buffs1[i] + (s16)v9;  buffs1[i] = (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
-        }
-      }
-    }
-    bufft6 += adder;
-    bufft7 += adder;
-    buffs0 += adder;
-    buffs1 += adder;
-    buffs3 += adder;
-    count -= adder;
-    env[0] = Sample_Mask(env[0] + gEnv_s5);
-    env[1] = Sample_Mask(env[1] + gEnv_s5);
-    env[2] = Sample_Mask(env[2] + gEnv_s6);
-    env[3] = Sample_Mask(env[3] + gEnv_s6);
-    env[4] = Sample_Mask(env[4] + gEnv_t3);
-    env[5] = Sample_Mask(env[5] + gEnv_t3);
-  }
+  // Voix muette a enveloppe constante : aucun effet sur les tampons
+  if (!gEnv_s5 && !gEnv_s6 && !gEnv_t3 && !v2[0] && !v2[1] && !v2[2] && !v2[3] &&
+      !env[0] && !env[2] && (groups == 1 || (!env[1] && !env[3])))
+    return;
+
+  const int sel = (swap01 ? 16 : 0) | (v2[0] ? 8 : 0) | (v2[1] ? 4 : 0) | (v2[2] ? 2 : 0) | (v2[3] ? 1 : 0);
+  gEnvMix2Fn[sel](buffs3, bufft6, bufft7, buffs0, buffs1, count, adder, groups);
 }
 
 void ENVMIXER3(AudioHLECommand command) {

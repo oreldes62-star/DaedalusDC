@@ -508,6 +508,11 @@ void Front_AudioPush(const u32* samples, u32 count)
 		snd_ring[(w + k) & (SND_RING_FRAMES - 1)] = (s >> 16) | (s << 16);
 	}
 	snd_wr = w + count;
+	/* Le flux AICA est rempli ici, par le fil principal : sous KOS 2.x le
+	   PowerVR garde le verrou des store queues pendant toute une liste, un
+	   fil a part restait bloque pendant le rendu (son hache, reveils couteux).
+	   Le verrou est recursif et sq_unlock restaure l'adresse du TA. */
+	scherzo_snd_stream_poll();
 }
 
 static void* game_get_sound(int bytes_requested, int* bytes_returned)
@@ -549,6 +554,7 @@ static void* game_get_sound(int bytes_requested, int* bytes_returned)
 	return snd_out;
 }
 
+static void* snd_thread_fn(void*) __attribute__((unused));
 static void* snd_thread_fn(void*)
 {
 	while (snd_thread_run)
@@ -573,10 +579,9 @@ static void game_sound_start()
 	scherzo_snd_stream_init(game_get_sound);
 	snd_rate = gFrontAudioRate;
 	scherzo_snd_stream_start(snd_rate, 1);
-	snd_thread_run = true;
-	snd_thread = thd_create(0, snd_thread_fn, NULL);
-	if (snd_thread)
-		thd_set_prio(snd_thread, PRIO_DEFAULT - 1);
+	/* plus de fil son : voir Front_AudioPush() */
+	snd_thread_run = false;
+	snd_thread = NULL;
 }
 
 static void game_sound_stop()

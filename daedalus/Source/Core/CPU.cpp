@@ -904,6 +904,7 @@ void CPU_EnableBreakPoint( u32 address, bool enable )
 //
 //*****************************************************************************
 u32 gSleepUs = 0;
+u64 gGfxProfNs[8]; u32 gGfxProfDepth; u32 gGfxProfCnt[8];
 static void CPU_HANDLE_COUNT_INTERRUPT()
 {
 	CPUEvent * pEvent = gpFirstCPUEvent;
@@ -975,6 +976,9 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					extern u32 gStatAudUs;
 #if defined(DC_BENCH) || defined(DC_STAT)
 					{ extern u32 gRomChunkReads; dbgio_printf( "[STAT] vi=%lu VI/s=%.2f FPS=%.2f GFX=%lums ATT=%lums AUD=%lums ROM=%lu SLP=%lums PC=%08x\n", gVerticalInterrupts, gStatVIs, gStatFPS, gStatGfxUs / 1000, gStatWaitUs / 1000, gStatAudUs / 1000, gRomChunkReads, gSleepUs / 1000, (unsigned)gCPUState.CurrentPC ); gRomChunkReads = 0; gSleepUs = 0; }
+#ifdef DC_GFXPROF
+					dbgio_printf( "GFXP tex=%lu vtx=%lu flush=%lu tri=%lu hdr=%lu/%lu wr=%lu/%lu st=%lu/%lu\n", (unsigned long)( gGfxProfNs[0] / 1000000 ), (unsigned long)( gGfxProfNs[1] / 1000000 ), (unsigned long)( gGfxProfNs[2] / 1000000 ), (unsigned long)( gGfxProfNs[3] / 1000000 ), (unsigned long)( gGfxProfNs[4] / 1000000 ), gGfxProfCnt[4], (unsigned long)( gGfxProfNs[5] / 1000000 ), gGfxProfCnt[5], (unsigned long)( gGfxProfNs[6] / 1000000 ), gGfxProfCnt[6] ); memset( gGfxProfNs, 0, sizeof( gGfxProfNs ) ); memset( gGfxProfCnt, 0, sizeof( gGfxProfCnt ) );
+#endif
 #ifdef DC_AUDPROF
 					{ extern void Audio_ProfDump(); Audio_ProfDump(); }
 #endif
