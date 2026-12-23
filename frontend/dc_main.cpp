@@ -2033,7 +2033,7 @@ void InitTheme()
 
 static pvr_init_params_t pvr_params =
 {
-	{ PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_0 },
+	{ PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 },
 	512 * 1024, 0, 0, 1, 3	/* liste transparente dans l'ordre d'envoi, comme la N64 */
 };
 
@@ -2060,6 +2060,7 @@ int main(int argc, char** argv)
 	strcpy(theme_dir, "default");
 	vid_set_mode(DM_640x480, PM_RGB565);
 	pvr_init(&pvr_params);
+	PVR_SET(PVR_PT_ALPHA_REF, 0x20);	/* decoupe alpha : texels quasi transparents jetes */
 	pvr_set_bg_color(0.0f, 0.0f, 0.0f);
 	/* default background plane at 0.0001: it hid far objects of the games */
 	pvr_set_zclip(0.0000001f);

@@ -126,6 +126,7 @@ enum { MAX_VERTS = 32 };
 
 // Definiert die Größe des VertexBuffers, der zum Zwischenspeichern transparenter Dreiecke verwendet wird
 #define TR_BUFFER_SIZE		(512 * 1024)
+#define PT_BUFFER_SIZE		(192 * 1024)
 
 static matrix_t m_internal __attribute__((aligned(32)));
 
@@ -236,7 +237,7 @@ public:
 	// Returns TRUE if ok, FALSE if clipped
 	bool TestTri(u32 dwV0, u32 dwV1, u32 dwV2);
 	bool AddTri(u32 dwV0, u32 dwV1, u32 dwV2);
-	void StoreTris(N64VERTEX *v, u32 count);
+	void StoreTris(N64VERTEX *v, u32 count, bool pt = false);
 	inline void FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v, u32 count);
 	void FlushN64Tris(N64VERTEX *v, u32 count);
 	void FlushTris();
@@ -273,6 +274,7 @@ protected:
 	long  m_dwNumLights;
 
 	bool m_bAlphaTestEnable;
+	bool m_bPunch;			// en-tete courant en liste punch-through
 	bool m_bAlphaBlendEnable;
 	u32 m_dwAlphaBlendSrc;
 	u32 m_dwAlphaBlendDst;
@@ -340,6 +342,9 @@ protected:
     
 	// Speichert den VertexBuffer für die tranparenten Vertices
 	u8			m_pVertexBuffer[TR_BUFFER_SIZE];
+	// Liste "punch-through" : decoupe alpha materielle (feuillages, grilles...)
+	u8			m_pPTBuffer[PT_BUFFER_SIZE] __attribute__((aligned(32)));
+	u8 *		m_pPTBufferPtr;
 	u8*			m_pVertexBufferPtr;
     
 	// Combinateur : couleur = (kMul0 + shade*kMul1) * texture + (kOfs0 + shade*kOfs1)

@@ -75,7 +75,9 @@ PVRRenderer::PVRRenderer():
 	m_dwUVFlip(0),
 
 	m_dwNumVertices(0),
-	m_pVertexBufferPtr(&m_pVertexBuffer[0])
+	m_pVertexBufferPtr(&m_pVertexBuffer[0]),
+	m_pPTBufferPtr(&m_pPTBuffer[0]),
+	m_bPunch(false)
 {
     mAmbientColour = tColorF( 1.0f, 1.0f, 1.0f, 1.0f );
 }
@@ -137,6 +139,14 @@ void PVRRenderer::EndScene()
     // Liste mit nicht-transparenten Polygonen abschließen
     pvr_list_finish();
 
+	// Decoupe alpha (punch-through) : test alpha materiel, Z ecrit, sans tri
+	if( m_pPTBufferPtr != m_pPTBuffer )
+	{
+		pvr_list_begin( PVR_LIST_PT_POLY );
+		sq_cpy( (void *)PVR_TA_INPUT, (void *)m_pPTBuffer, m_pPTBufferPtr - m_pPTBuffer );
+		pvr_list_finish();
+	}
+
 	// Liste mit transparenten Polygonen rendern
     pvr_list_begin(PVR_LIST_TR_POLY);
 	sq_cpy((void *)PVR_TA_INPUT, (void *)m_pVertexBuffer, m_pVertexBufferPtr - m_pVertexBuffer);
@@ -156,6 +166,7 @@ void PVRRenderer::Reset()
     // Polygonspeicher zurücksetzen
 	m_dwNumVertices = 0;
 	m_pVertexBufferPtr = &m_pVertexBuffer[0];
+	m_pPTBufferPtr = &m_pPTBuffer[0];
 
 	// RenderState zurücksetzen
 	m_bAlphaBlendEnable = FALSE;
@@ -783,7 +794,16 @@ void PVRRenderer::RecompileHeader()
     UpdateCombiner();
     // Evtl. Alpha-Blending behandeln
     u32 list = PVR_LIST_OP_POLY;
-    if(m_bAlphaBlendEnable || m_bAlphaTestEnable)
+    // Couverture tiree de l'alpha de la texture (TEX_EDGE : feuillages, grilles) sans
+    // melange : liste punch-through, le PowerVR jette les texels transparents
+    m_bPunch = !m_bAlphaBlendEnable && mUseTexture && mTexAlpha && gRDPOtherMode.alpha_compare == 0
+               && ( gRDPOtherMode.alpha_cvg_sel || gRDPOtherMode.cvg_x_alpha );
+#ifdef DC_NOPUNCH
+    m_bPunch = false;
+#endif
+    if( m_bPunch )
+        list = PVR_LIST_PT_POLY;
+    else if(m_bAlphaBlendEnable || m_bAlphaTestEnable)
         list = PVR_LIST_TR_POLY;
 
     // Zwischen Polygonheader mit Textur und Polygonheader ohne Textur unterscheiden
@@ -823,7 +843,7 @@ void PVRRenderer::RecompileHeader()
 	{
 		// Derriere tout ce qui suit, mais dans l'ordre entre eux (voir FlushN64Tris)
 		cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
-		cxt.depth.write = list == PVR_LIST_OP_POLY ? PVR_DEPTHWRITE_ENABLE : PVR_DEPTHWRITE_DISABLE;
+		cxt.depth.write = list != PVR_LIST_TR_POLY ? PVR_DEPTHWRITE_ENABLE : PVR_DEPTHWRITE_DISABLE;
 	}
 	else
 	{
@@ -838,6 +858,8 @@ void PVRRenderer::RecompileHeader()
 	if( mUseTexture )
 	{
 		cxt.txr.env = mCombine == CMB_DECALALPHA ? PVR_TXRENV_DECAL : PVR_TXRENV_MODULATEALPHA;
+		// Punch-through : seul l'alpha de la texture decide (l'alpha des sommets sert au brouillard)
+		if( m_bPunch && cxt.txr.env == PVR_TXRENV_MODULATEALPHA ) cxt.txr.env = PVR_TXRENV_MODULATE;
 		cxt.txr.alpha = mTexAlpha ? PVR_TXRALPHA_ENABLE : PVR_TXRALPHA_DISABLE;
 	}
 
@@ -1346,16 +1368,20 @@ bool PVRRenderer::AddTri(u32 dwV0, u32 dwV1, u32 dwV2)
 	return true;
 }
 
-void PVRRenderer::StoreTris(N64VERTEX *v, u32 count)
+void PVRRenderer::StoreTris(N64VERTEX *v, u32 count, bool pt)
 {
+	u8 *& ptr = pt ? m_pPTBufferPtr : m_pVertexBufferPtr;
+	u8 * base = pt ? m_pPTBuffer : m_pVertexBuffer;
+	const u32 cap = pt ? PT_BUFFER_SIZE : TR_BUFFER_SIZE;
+	if( (u32)( ptr - base ) + sizeof(pvr_poly_hdr_t) + count * sizeof(pvr_vertex_t) >= cap )
+		return;		// tampon plein : on perd ces triangles plutot que d'ecraser la memoire
 #ifdef DC_GFXPROF
 	GfxProfAlways _gpa( 6 ); gGfxProfCnt[6] += count;
 #endif
     // Sicherstellen, dass die Vertices noch in den VertexBuffer passen
-    assert_msg(((m_pVertexBufferPtr - m_pVertexBuffer) + sizeof(pvr_poly_hdr_t) + count * 3 * sizeof(pvr_vertex_t)) < TR_BUFFER_SIZE, "Transparente Vertices können nicht mehr gespeichert werden");
 
 	// Polygon-Header im VertexBuffer speichern
-	pvr_poly_hdr_t *hdrPtr = (pvr_poly_hdr_t *)m_pVertexBufferPtr;
+	pvr_poly_hdr_t *hdrPtr = (pvr_poly_hdr_t *)ptr;
 	*hdrPtr = hdr;
 	hdrPtr++;	
 
@@ -1369,7 +1395,7 @@ void PVRRenderer::StoreTris(N64VERTEX *v, u32 count)
 		WriteVertex( vert++, v + 2, PVR_CMD_VERTEX_EOL );
 	}
 
-	m_pVertexBufferPtr = (uint8_t *)vert;
+	ptr = (uint8_t *)vert;
 }
 
 inline void PVRRenderer::FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v, u32 count)
@@ -1519,6 +1545,14 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
         }
         count = o;
         if( !count ) return;
+    }
+    if( m_bPunch )
+    {
+#ifdef DC_DUMPVI
+	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
+		dbgio_printf( "TRI PT [%s] n=%lu (%d,%d) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", gCurTexDesc, count, (int)v->pos.x, (int)v->pos.y, (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
+#endif
+        return StoreTris( v, count, true );
     }
     if(m_bAlphaBlendEnable || m_bAlphaTestEnable)
 	{

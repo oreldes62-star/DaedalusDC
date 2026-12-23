@@ -171,6 +171,13 @@ void ConvertRGBA32_16(CTexture *pSurf, const TextureInfo & ti)
 
 // E.g. Dear Mario text
 // Copy, Score etc
+// IA4 : 3 bits d'intensite + 1 bit d'alpha par texel (et non 2 + 2)
+static inline WORD IA4Pix( u32 n )
+{
+	const u32 i = ( ( n >> 1 ) << 1 ) | ( n >> 3 );		// 3 -> 4 bits
+	return R4G4B4A4_MAKE( i, i, i, ( n & 1 ) ? 15 : 0 );
+}
+
 void ConvertIA4_16(CTexture *pSurf, const TextureInfo & ti)
 {
 	DrawInfo dst;
@@ -204,16 +211,10 @@ void ConvertIA4_16(CTexture *pSurf, const TextureInfo & ti)
 				u8 b = pSrc[dwByteOffset ^ nFiddle];
 
 				// Even
-				*pD++ = R4G4B4A4_MAKE(TwoToFour[(b & 0xc0) >> 6],
-									  TwoToFour[(b & 0xc0) >> 6],
-									  TwoToFour[(b & 0xc0) >> 6],
-									  TwoToFour[(b & 0x30) >> 4]);
+				*pD++ = IA4Pix( b >> 4 );
 
 				// Odd
-				*pD++ = R4G4B4A4_MAKE(TwoToFour[(b & 0x0c) >> 2],
-									  TwoToFour[(b & 0x0c) >> 2],
-									  TwoToFour[(b & 0x0c) >> 2],
-									  TwoToFour[(b & 0x03)     ]);
+				*pD++ = IA4Pix( b & 15 );
 
 				dwByteOffset++;
 
@@ -236,15 +237,9 @@ void ConvertIA4_16(CTexture *pSurf, const TextureInfo & ti)
 				u8 b = pSrc[dwByteOffset ^ 0x3];
 
 				// Even
-				*pD++ = R4G4B4A4_MAKE(TwoToFour[(b & 0xc0) >> 6],
-									  TwoToFour[(b & 0xc0) >> 6],
-									  TwoToFour[(b & 0xc0) >> 6],
-									  TwoToFour[(b & 0x30) >> 4]);
+				*pD++ = IA4Pix( b >> 4 );
 				// Odd
-				*pD++ = R4G4B4A4_MAKE(TwoToFour[(b & 0x0c) >> 2],
-									  TwoToFour[(b & 0x0c) >> 2],
-									  TwoToFour[(b & 0x0c) >> 2],
-									  TwoToFour[(b & 0x03)     ]);
+				*pD++ = IA4Pix( b & 15 );
 
 
 				dwByteOffset++;
