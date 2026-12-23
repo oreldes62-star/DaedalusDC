@@ -217,8 +217,12 @@ ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
 	{
 		// Lecture anticipee : les blocs suivants absents viennent avec celui-ci,
 		// en une seule requete au lecteur (les jeux lisent souvent en sequence)
+		// Lecture anticipee longue seulement si la lecture suit la precedente
+		// (chargement d'un decor) ; un acces isole lit peu, le jeu attend moins
+		static u32 sNextSeq = ~0u;
+		const u32 ahead = ( chunk_map_idx == sNextSeq ) ? READ_AHEAD : 2;
 		u32 count = 1;
-		while( count < READ_AHEAD && chunk_map_idx + count < mChunkMapEntries
+		while( count < ahead && chunk_map_idx + count < mChunkMapEntries
 			&& mpChunkMap[ chunk_map_idx + count ] == INVALID_IDX ) count++;
 		CacheIdx slots[ READ_AHEAD ];
 		for( u32 c = 0; c < count; c++ )
@@ -248,6 +252,7 @@ ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
 		else
 			mpROMFile->ReadChunk( chunk_map_idx * CHUNK_SIZE, ChunkPtr( slots[ 0 ] ), CHUNK_SIZE );
 		gRomChunkReads += count;
+		sNextSeq = chunk_map_idx + count;
 		idx = slots[ 0 ];
 	}
 

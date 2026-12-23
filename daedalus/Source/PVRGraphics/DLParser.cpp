@@ -4517,6 +4517,9 @@ static bool IsOffscreenCI( u32 addr, u32 width, u32 size )
 	return false;
 #endif
 	if( !sViOrig[0] || size != G_IM_SIZ_16b || addr == g_DI.Address ) return false;
+	// Meme largeur que l'image affichee : c'est un tampon d'affichage (premiere image
+	// d'un nouveau double tampon), jamais dessine par le SH4
+	if( width == 320 || width == 640 || width == ( Memory_VI_GetRegister( VI_WIDTH_REG ) & 0xfff ) ) return false;
 	u32 a = addr & 0x7fffff, span = width * 2 * 16;
 	for( int i = 0; i < 4; i++ )
 		if( sViOrig[i] && ( sViOrig[i] - a < span || a - sViOrig[i] < span ) ) return false;
@@ -4650,6 +4653,8 @@ struct SoftShader
 		bP = ( om >> ( sh + 12 ) ) & 3; bA = ( om >> ( sh + 8 ) ) & 3; bM = ( om >> ( sh + 4 ) ) & 3; bB = ( om >> sh ) & 3;
 		acmp = gRDPOtherMode.alpha_compare;
 		aref = gRawBlend & 255;
+		stdBlend = bP == 0 && bA == 0 && bM == 1 && bB == 0;
+		Classify();
 	}
 	// entree couleur (n = 0 A, 1 B, 2 C, 3 D)
 	static inline s32 InC( u32 sel, int n, const s32 * comb, const s32 * tex, const s32 * prim, const s32 * env, int k )
@@ -4691,35 +4696,105 @@ struct SoftShader
 			out[k] = Cl( ( ( InC( A, 0, comb, tex, prim, env, k ) - InC( B, 1, comb, tex, prim, env, k ) ) * InC( C, 2, comb, tex, prim, env, k ) + 128 ) / 256 + InC( D, 3, comb, tex, prim, env, k ) );
 		out[3] = Cl( ( ( InA( AA, 0, comb, tex, prim, env ) - InA( AB, 1, comb, tex, prim, env ) ) * InA( AC, 2, comb, tex, prim, env ) + 128 ) / 256 + InA( AD, 3, comb, tex, prim, env ) );
 	}
+	// Cas frequents precalcules : couleur constante (PRIM...), texel x ENV, texel seul
+	enum { K_GEN, K_CONST, K_TEXMUL } kind;
+	s32 kc[4], km[4];
+	bool stdBlend;
+	static inline s32 E5( u32 v ) { return s32( ( v << 3 ) | ( v >> 2 ) ); }
+	void Classify()
+	{
+		kind = K_GEN;
+		usesTex = true;
+		auto isTex = []( u32 x ) { return x == 1 || x == 2; };
+		auto noTexC = []( u32 x ) { return x != 1 && x != 2 && x != 8 && x != 9; };
+		auto noTexA = []( u32 x ) { return x != 1 && x != 2; };
+		bool c1Const = noTexC( a0 ) && noTexC( b0 ) && noTexC( c0 ) && noTexC( d0 ) && noTexA( Aa0 ) && noTexA( Ab0 ) && noTexA( Ac0 ) && noTexA( Ad0 ) && a0 != 0 && b0 != 0 && c0 != 0 && d0 != 0;
+		if( !two && c1Const )
+		{
+			s32 z[4] = { 0, 0, 0, 0 };
+			Cycle( a0, b0, c0, d0, Aa0, Ab0, Ac0, Ad0, z, z, kc );
+			kind = K_CONST; usesTex = false; return;
+		}
+		// (TEX - 0) * X + 0, X = PRIM / ENV / 1, en couleur et en alpha, cycle 2 = COMB ou identique
+		auto mulOf = [&]( u32 c, s32 * o, int k ) -> bool { if( c == 3 ) { o[k] = prim[k]; return true; } if( c == 5 ) { o[k] = env[k]; return true; } if( c == 4 || c == 11 ) { o[k] = 255; return true; } return false; };
+		bool ok = isTex( a0 ) && ( b0 == 8 || b0 >= 8 || b0 == 15 ) && ( d0 == 7 ) && isTex( Aa0 ) && Ab0 == 7 && Ad0 == 7;
+		if( ok )
+		{
+			for( int k = 0; k < 3; k++ ) ok = ok && mulOf( c0, km, k );
+			u32 ac = Ac0; s32 am = 0;
+			if( ac == 3 ) am = prim[3]; else if( ac == 5 ) am = env[3]; else if( ac == 4 ) am = 255; else ok = false;
+			km[3] = am;
+			bool c2pass = !two;	// en 2 cycles : cas general
+			if( ok && c2pass ) { kind = K_TEXMUL; return; }
+		}
+	}
 	inline void Pixel( u16 * dst, u16 texel )
 	{
-		s32 tex[4] = { ( ( texel >> 11 ) & 31 ) * 255 / 31, ( ( texel >> 6 ) & 31 ) * 255 / 31, ( ( texel >> 1 ) & 31 ) * 255 / 31, ( texel & 1 ) ? 255 : 0 };
-		s32 c[4] = { 0, 0, 0, 0 }, o[4];
-		Cycle( a0, b0, c0, d0, Aa0, Ab0, Ac0, Ad0, c, tex, o );
-		if( two ) { s32 o2[4]; Cycle( a1, b1, c1, d1, Aa1, Ab1, Ac1, Ad1, o, tex, o2 ); o[0] = o2[0]; o[1] = o2[1]; o[2] = o2[2]; o[3] = o2[3]; }
-		if( acmp == 1 && o[3] < aref ) return;
-		if( acmp == 1 && o[3] == 0 ) return;
+		s32 o[4];
+		if( kind == K_CONST ) { o[0] = kc[0]; o[1] = kc[1]; o[2] = kc[2]; o[3] = kc[3]; }
+		else
+		{
+			s32 tex[4] = { E5( ( texel >> 11 ) & 31 ), E5( ( texel >> 6 ) & 31 ), E5( ( texel >> 1 ) & 31 ), ( texel & 1 ) ? 255 : 0 };
+			if( kind == K_TEXMUL )
+			{
+				for( int k = 0; k < 4; k++ ) o[k] = ( tex[k] * km[k] + 128 ) >> 8;
+				if( km[0] == 255 ) { o[0] = tex[0]; o[1] = tex[1]; o[2] = tex[2]; }
+				if( km[3] == 255 ) o[3] = tex[3];
+			}
+			else
+			{
+				s32 c[4] = { 0, 0, 0, 0 };
+				Cycle( a0, b0, c0, d0, Aa0, Ab0, Ac0, Ad0, c, tex, o );
+				if( two ) { s32 o2[4]; Cycle( a1, b1, c1, d1, Aa1, Ab1, Ac1, Ad1, o, tex, o2 ); o[0] = o2[0]; o[1] = o2[1]; o[2] = o2[2]; o[3] = o2[3]; }
+			}
+		}
+		if( acmp == 1 && ( o[3] < aref || o[3] == 0 ) ) return;
 		if( blend )
 		{
 			u16 m = *dst;
-			s32 mem[3] = { ( ( m >> 11 ) & 31 ) * 255 / 31, ( ( m >> 6 ) & 31 ) * 255 / 31, ( ( m >> 1 ) & 31 ) * 255 / 31 };
-			s32 bc[3]; Split( gRawBlend, bc ); 
-			s32 a = bA == 0 ? o[3] : bA == 2 ? 255 : 0;
-			s32 b = bB == 0 ? 255 - a : bB == 2 ? 255 : bB == 1 ? 255 : 0;
-			if( a + b == 0 ) return;
-			for( int k = 0; k < 3; k++ )
+			s32 mem[3] = { E5( ( m >> 11 ) & 31 ), E5( ( m >> 6 ) & 31 ), E5( ( m >> 1 ) & 31 ) };
+			if( stdBlend )
 			{
-				s32 P = bP == 0 ? o[k] : bP == 1 ? mem[k] : bP == 2 ? bc[k] : 0;
-				s32 M = bM == 0 ? o[k] : bM == 1 ? mem[k] : bM == 2 ? bc[k] : 0;
-				o[k] = Cl( ( P * a + M * b ) / ( a + b ) );
+				s32 a = o[3];
+				if( a == 0 ) return;
+				for( int k = 0; k < 3; k++ ) o[k] = mem[k] + ( ( ( o[k] - mem[k] ) * ( a + ( a >> 7 ) ) ) >> 8 );
+			}
+			else
+			{
+				s32 bc[3] = { s32( gRawBlend >> 24 ), s32( ( gRawBlend >> 16 ) & 255 ), s32( ( gRawBlend >> 8 ) & 255 ) };
+				s32 a = bA == 0 ? o[3] : bA == 2 ? 255 : 0;
+				s32 b = bB == 0 ? 255 - a : bB == 3 ? 0 : 255;
+				if( a + b == 0 ) return;
+				for( int k = 0; k < 3; k++ )
+				{
+					s32 P = bP == 0 ? o[k] : bP == 1 ? mem[k] : bP == 2 ? bc[k] : 0;
+					s32 M = bM == 0 ? o[k] : bM == 1 ? mem[k] : bM == 2 ? bc[k] : 0;
+					o[k] = Cl( ( P * a + M * b ) / ( a + b ) );
+				}
 			}
 			o[3] = 255;
 		}
-		*dst = u16( ( ( o[0] >> 3 ) << 11 ) | ( ( o[1] >> 3 ) << 6 ) | ( ( o[2] >> 3 ) << 1 ) | ( o[3] >= 128 ? 1 : ( blend ? 1 : 0 ) ) );
+		*dst = u16( ( ( o[0] >> 3 ) << 11 ) | ( ( o[1] >> 3 ) << 6 ) | ( ( o[2] >> 3 ) << 1 ) | ( ( o[3] >= 128 || blend ) ? 1 : 0 ) );
 	}
 };
 
+#ifdef DC_SOFTPROF
+static u64 sSoftNs; static u32 sSoftPx, sSoftN, sSoftGen;
+#endif
+static void SoftTexRectImpl( const RDP_TexRect & tr );
 static void SoftTexRect( const RDP_TexRect & tr )
+{
+#ifdef DC_SOFTPROF
+	u64 t0 = timer_ns_gettime64();
+	SoftTexRectImpl( tr );
+	sSoftNs += timer_ns_gettime64() - t0; sSoftN++;
+	sSoftPx += ( ( tr.x1 - tr.x0 ) >> 2 ) * ( ( tr.y1 - tr.y0 ) >> 2 );
+	if( sSoftN % 64 == 0 ) dbgio_printf( "SOFT n=%lu px=%lu ms=%lu gen=%lu\n", sSoftN, sSoftPx, (unsigned long)( sSoftNs / 1000000 ), sSoftGen );
+#else
+	SoftTexRectImpl( tr );
+#endif
+}
+static void SoftTexRectImpl( const RDP_TexRect & tr )
 {
 	const bool copy = ( g_dwOtherModeH & G_CYC_COPY ) == G_CYC_COPY;
 	const TextureInfo & ti( gRDPStateManager.GetTextureInfo( tr.tile_idx ) );
@@ -4757,6 +4832,9 @@ static void SoftTexRect( const RDP_TexRect & tr )
 	{
 		SoftShader sh;
 		sh.Setup();
+#ifdef DC_SOFTPROF
+		if( sh.kind == SoftShader::K_GEN ) { sSoftGen++; dbgio_printf( "SOFTGEN %08lx %08lx om %08lx two %d %ldx%ld fmt %d siz %d\n", gRDPMux.cmd0, gRDPMux.cmd1, gRDPOtherMode._u32[0], (int)sh.two, (long)( x1 - x0 ), (long)( y1 - y0 ), ti.GetFormat(), ti.GetSize() ); }
+#endif
 		for( s32 y = y0; y < y1; y++ )
 		{
 			u32 row = base + ( y * W ) * 2;
