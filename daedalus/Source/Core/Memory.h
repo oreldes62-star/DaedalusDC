@@ -242,6 +242,9 @@ inline void* ReadAddress( u32 address )
 	}
 	else
 	{
+#ifdef DC_HWLOG
+		{ extern void HwLog( u32, u32 ); HwLog( address, 0 ); }
+#endif
 		return FuncTableReadAddress( address );
 	}
 }
@@ -277,6 +280,9 @@ inline void WriteValueAddress( u32 address, u32 value )
 	}
 	else
 	{
+#ifdef DC_HWLOG
+		{ extern void HwLog( u32, u32 ); HwLog( address, value | 1 ); }
+#endif
 		FuncTableWriteValueAddress( address, value );
 	}
 }

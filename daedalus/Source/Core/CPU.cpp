@@ -1838,3 +1838,26 @@ u32	CPU_GetVerticalInterruptCount()
 {
 	return gVerticalInterrupts;
 }
+
+#ifdef DC_HWLOG
+// Histogramme des acces materiels (lectures / ecritures) pour le diagnostic
+static u32 sHwA[64], sHwN[64], sHwV[64]; static u8 sHwW[64]; static u32 sHwLastVi;
+void HwLog( u32 a, u32 v )
+{
+	u8 w = v != 0;
+#ifdef DC_HWLOGVI
+	if( gVerticalInterrupts >= DC_HWLOGVI ) { static u32 sNn; if( sNn++ < 3000 && ( a & 0xFFF00000 ) != 0xA4400000 ) dbgio_printf( "HA %c %08lx v=%08lx pc=%08x vi=%lu\n", w ? 'W' : 'R', a, v, (unsigned)gCPUState.CurrentPC, gVerticalInterrupts ); }
+#endif
+	int i;
+	for( i = 0; i < 64; i++ ) if( sHwN[i] && sHwA[i] == a && sHwW[i] == w ) break;
+	if( i == 64 ) for( i = 0; i < 64; i++ ) if( !sHwN[i] ) { sHwA[i] = a; sHwW[i] = w; break; }
+	if( i < 64 ) { sHwN[i]++; sHwV[i] = v; }
+	if( gVerticalInterrupts - sHwLastVi >= 100 )
+	{
+		sHwLastVi = gVerticalInterrupts;
+		dbgio_printf( "HW vi=%lu pc=%08x\n", gVerticalInterrupts, (unsigned)gCPUState.CurrentPC );
+		for( int k = 0; k < 64; k++ ) if( sHwN[k] ) dbgio_printf( "  %c %08lx x%lu v=%08lx\n", sHwW[k] ? 'W' : 'R', sHwA[k], sHwN[k], sHwV[k] );
+		memset( sHwN, 0, sizeof( sHwN ) );
+	}
+}
+#endif

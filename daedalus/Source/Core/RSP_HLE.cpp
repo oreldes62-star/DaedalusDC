@@ -268,6 +268,11 @@ void RSP_HLE_ExecuteTask()
 #else
 	DAEDALUS_ASSERT( g_pTask, "Called RSP_HLE_ExecuteTask with no task ready." );
 
+#ifdef DC_TASKLOG
+	const u32 gVerticalInterrupts = CPU_GetVerticalInterruptCount();
+	const bool tl = gVerticalInterrupts >= DC_TASKLOG;
+	if( tl ) dbgio_printf( "TASK> type=%lu uc=%08lx data=%08lx size=%lu vi=%lu\n", (unsigned long)g_pTask->t.type, (unsigned long)g_pTask->t.ucode, (unsigned long)g_pTask->t.data_ptr, (unsigned long)g_pTask->t.data_size, gVerticalInterrupts );
+#endif
 	switch ( g_pTask->t.type )	
 	{		
 		case M_GFXTASK:
@@ -351,6 +356,9 @@ void RSP_HLE_ExecuteTask()
 	// Need to point to last instr?
 	//Memory_DPC_SetRegister(DPC_CURRENT_REG, (u32)pTask->t.data_ptr);
 
+#ifdef DC_TASKLOG
+	if( tl ) dbgio_printf( "TASK< fin\n" );
+#endif
 	g_pTask = NULL;
 
 	//

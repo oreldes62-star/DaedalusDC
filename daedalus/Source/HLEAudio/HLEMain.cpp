@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "Base/Types.h"
 #include <cstring>
+#include <kos/dbgio.h>
 
 #include "HLEAudio/HLEAudioInternal.h"
 #include "HLEAudio/HLEAudioState.h"
@@ -135,6 +136,12 @@ void Audio_Ucode() {
   if (!bAudioChanged) {
     bAudioChanged = true;
     Audio_Ucode_Detect(pTask);
+#ifdef DC_STAT
+    { u32 *ud = (u32 *)(g_pu8RamBase + ((uintptr_t)pTask->t.ucode_data & 0x00FFFFFF));
+      u32 *uc = (u32 *)(g_pu8RamBase + ((uintptr_t)pTask->t.ucode & 0x00FFFFFF));
+      u32 sum = 0; for( int i = 0; i < 0x180 / 4; i++ ) { u32 w = uc[i]; sum += ( w >> 24 ) + ( ( w >> 16 ) & 0xFF ) + ( ( w >> 8 ) & 0xFF ) + ( w & 0xFF ); }
+      dbgio_printf( "[AUD] ucode=%08lx data=%08lx flags=%08lx d0=%08lx d10=%08lx d30=%08lx somme=%08lx\n", (unsigned long)pTask->t.ucode, (unsigned long)pTask->t.ucode_data, (unsigned long)pTask->t.flags, ud[0], ud[4], ud[12], sum ); }
+#endif
   }
 
   gAudioHLEState.LoopVal = 0;

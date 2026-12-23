@@ -570,6 +570,18 @@ static void * ReadROM( u32 address )
 
 	physical_addr = K0_TO_PHYS(address);		// & 0x1FFFFFFF;
 
+#ifndef DC_OLDDOM
+	// 0x05000000-0x07FFFFFF : 64DD (registres, ROM IPL), absent ici. Une vraie N64 sans
+	// 64DD renvoie le "bus ouvert" (valeur tiree de l'adresse) ; renvoyer la SRAM ou la
+	// ROM du jeu faisait croire a un 64DD branche (Pokemon Stadium bloque au chargement)
+	if (physical_addr >= PI_DOM2_ADDR1 && physical_addr < PI_DOM2_ADDR2)
+	{
+		static u32 sOpenBus[2] __attribute__((aligned(8)));
+		const u32 a = physical_addr & ~3;
+		sOpenBus[0] = ( a & 0xFFFF ) | ( a << 16 );
+		return (u8 *)sOpenBus + ( address & 3 );
+	}
+#endif
 	if (physical_addr >= PI_DOM2_ADDR1 && physical_addr < PI_DOM1_ADDR1)
 	{
 		//DBGConsole_Msg(0, "[GRead from SRAM (addr1)] 0x%08x", address);
