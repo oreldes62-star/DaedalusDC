@@ -27,6 +27,17 @@ static u16 *	sStart = NULL;
 static SEntry	sTable[ JIT_HASH ] __attribute__((aligned(32)));
 static SRet		sRet __attribute__((aligned(32)));
 static u8		sPage[ 1024 ];
+static u16		sPageLo[ 1024 ], sPageHi[ 1024 ];	// plage exacte du code compile dans chaque page
+static void MarkCode( u32 a, u32 b )				// [a, b[ adresses N64
+{
+	a &= 0x1FFFFFFF; b &= 0x1FFFFFFF;
+	for( u32 p = a >> 12; p <= ( b - 1 ) >> 12 && p < 1024; p++ )
+	{
+		u32 lo = p == ( a >> 12 ) ? a & 0xFFF : 0, hi = p == ( ( b - 1 ) >> 12 ) ? ( ( b - 1 ) & 0xFFF ) + 1 : 0x1000;
+		if( lo < sPageLo[p] ) sPageLo[p] = lo;
+		if( hi > sPageHi[p] ) sPageHi[p] = hi;
+	}
+}
 static SEntry	sAll[ 16384 ];		// tous les blocs : sTable n'en est que le cache direct
 static u32		sNAll = 0;
 static bool		sAny = false;
@@ -773,6 +784,7 @@ static void Reset()
 	memset( sTable, 0, sizeof( sTable ) );
 	for( int i = 0; i < JIT_HASH; i++ ) sTable[i].pc = 1;
 	memset( sPage, 0, sizeof( sPage ) );
+	memset( sPageLo, 0xFF, sizeof( sPageLo ) ); memset( sPageHi, 0, sizeof( sPageHi ) );
 	memset( sAll, 0, sizeof( sAll ) ); sNAll = 0;
 	sP = sStart; sNLit = 0; sNStub = 0; sAny = false; sLastLink = NULL;
 	sFlushes++;
@@ -930,6 +942,7 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 	}
 #endif
 	e.code = (u32)start;
+	MarkCode( pc0, pc + 8 );
 	sAny = true; sBlocks++;
 	return e.code;
 }
@@ -950,15 +963,53 @@ static inline u32 Find( u32 pc, const u32 * ip )
 	sAll[h].pc = pc; sAll[h].code = code; sNAll++;
 	return code;
 }
+// Invalidation fine : les blocs qui commencent dans [s0 - 256, s1[ (un bloc fait au plus
+// 40 instructions) sont retires des tables ; leur premiere instruction (cmp/pl r13) devient
+// clrt, ce qui fait sortir les sauts deja lies vers eux : la boucle C recompile le nouveau code
+u32 sDropped;
+static void DropBlocks( u32 s0, u32 s1 )
+{
+	const u32 a0 = s0 > 256 ? s0 - 256 : 0;
+	for( int k = 0; k < 16384; k++ )
+	{
+		const u32 pc = sAll[k].pc;
+		if( pc <= 3 ) continue;
+		const u32 p = pc & 0x1FFFFFFF;
+		if( p < a0 || p >= s1 ) continue;
+		const u32 code = sAll[k].code;
+		if( code > 1 ) { *(volatile u16 *)code = 0x0008; icache_flush_range( code & ~31u, 32 ); sDropped++; }
+		sAll[k].pc = 3;		// pierre tombale : garde les chaines de sondage intactes
+	}
+	for( int k = 0; k < JIT_HASH; k++ )
+	{
+		const u32 p = sTable[k].pc & 0x1FFFFFFF;
+		if( sTable[k].pc > 3 && p >= a0 && p < s1 ) { sTable[k].pc = 1; sTable[k].code = 1; }
+	}
+}
 } // namespace SH4
 
 // Du code N64 a peut-etre change (instruction CACHE, DMA) : on repart a zero si la page contient un bloc
 void Dynarec_InvalidateRange( u32 address, u32 length )
 {
 	if( !SH4::sAny ) return;
-	u32 a = ( address & 0x1FFFFFFF ) >> 12, b = ( ( address & 0x1FFFFFFF ) + length - 1 ) >> 12;
+	if( !length ) return;
+	const u32 s0 = address & 0x1FFFFFFF, s1 = s0 + length;		// [s0, s1[
+	u32 a = s0 >> 12, b = ( s1 - 1 ) >> 12;
 	for( ; a <= b && a < 1024; a++ )
-		if( SH4::sPage[a] ) { SH4::Reset(); return; }
+	{
+		if( !SH4::sPage[a] ) continue;
+#ifndef DC_PAGEFLUSH
+		// Seulement si la copie touche vraiment le code compile de la page
+		const u32 pb = a << 12, lo = pb + SH4::sPageLo[a], hi = pb + SH4::sPageHi[a];
+		if( !SH4::sPageHi[a] || s1 <= lo || s0 >= hi ) continue;	// (entrees interpretees : independantes du code)
+#endif
+#ifndef DC_FULLFLUSH
+		SH4::DropBlocks( s0, s1 );
+		return;
+#else
+		SH4::Reset(); return;
+#endif
+	}
 }
 void Dynarec_InvalidateAll()	{ if( SH4::sAny ) SH4::Reset(); }
 
@@ -966,7 +1017,7 @@ u32 gJitUs = 0, gJitOps = 0;
 void Dynarec_Stats()
 {
 	dbgio_printf( "[JIT] temps=%lums ops=%luk\n", gJitUs / 100000, gJitOps / 1000 / COUNTER_INCREMENT_PER_OP ); gJitUs = gJitOps = 0;
-	dbgio_printf( "[JIT] ratees: interp=%lu present=%lu absent=%lu etendus=%lu\n", SH4::sMissKind[0], SH4::sMissKind[1], SH4::sMissKind[2], SH4::sNExt ); memset( SH4::sMissKind, 0, sizeof( SH4::sMissKind ) );
+	dbgio_printf( "[JIT] ratees: interp=%lu present=%lu absent=%lu etendus=%lu retires=%lu\n", SH4::sMissKind[0], SH4::sMissKind[1], SH4::sMissKind[2], SH4::sNExt, SH4::sDropped ); SH4::sDropped = 0; memset( SH4::sMissKind, 0, sizeof( SH4::sMissKind ) );
 	dbgio_printf( "[JIT] blocs=%lu vidages=%lu interp=%lu liens=%lu ratees=%lu octets=%lu\n", SH4::sBlocks, SH4::sFlushes, SH4::sInterp, SH4::sLinks, SH4::sMiss, (u32)( (u8 *)SH4::sP - SH4::sBuf ) );
 	for( int k = 0; k < 6; k++ )
 	{
