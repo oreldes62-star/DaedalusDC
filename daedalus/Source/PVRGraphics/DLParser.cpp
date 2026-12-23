@@ -434,8 +434,9 @@ public:
 		InvalidateAllTileTextureInfo();		// Can potentially invalidate all texture infos
 	}
 
-private:
+public:
 	const TextureInfo &		GetTextureInfo( u32 idx ) const;
+private:
 	CTexture *				GetTexture( u32 idx, const TextureInfo & ti ) const;
 	void					InvalidateAllTileTextureInfo()
 	{
@@ -828,6 +829,9 @@ static void DLParser_GBI1_BranchZ( MicroCodeCommand command );
 static void DLParser_GBI2_SpNoop( MicroCodeCommand command );
 static void DLParser_GBI2_LoadUCode( MicroCodeCommand command );
 static void DLParser_S2DEX_BgCopy( MicroCodeCommand command );
+extern bool gRdpOffscreen;
+extern u32 gCIWidth;
+static bool DLHasOffscreen( u32 pc );
 static void DLParser_GBI2_BranchZ( MicroCodeCommand command );
 
 //*****************************************************************************
@@ -1184,6 +1188,7 @@ void DLParser_SetuCode( u32 ucode )
 	};
 
 	GBIVersion ver = ucode == 5 ? GBI_2 : GBI_1;
+	{ extern bool gDLGbi2; gDLGbi2 = ver == GBI_2; }
 	UCodeVersion ucode_ver = ucode == 0 ? FAST3D : F3DEX;
 
 	for ( u32 i = 0; i < 256; i++ )
@@ -1629,7 +1634,11 @@ static void	DLParser_ProcessDList()
 void DLParser_Process()
 {
 	// Saut d'image : la liste est declaree finie sans etre dessinee
-	if( gFrontRequest == FRONT_NONE && Front_SkipFrame() ) { FinishRDPJob(); return; }
+	if( gFrontRequest == FRONT_NONE && Front_SkipFrame() )
+	{
+		OSTask * t = (OSTask *)( g_pu8SpMemBase + 0x0FC0 );
+		if( !DLHasOffscreen( (u32)t->t.data_ptr ) ) { FinishRDPJob(); return; }
+	}
 
 	DAEDALUS_PROFILE( "DLParser_Process" );
 
@@ -2077,6 +2086,7 @@ void DLParser_S2DEX_BgCopy( MicroCodeCommand command )
 	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
 		dbgio_printf( "BG %08lx %08lx %08lx %08lx img %08lx fmt %lu siz %lu sc %d %d\n", w[0], w[1], w[2], w[3], img, fmt, siz, (int)( sw * 1000 ), (int)( sh * 1000 ) ); }
 #endif
+	if( gRdpOffscreen ) return;
 	if( fmt != 0 || siz != 2 ) return;	// seul le RGBA16 (JPEG decode de Zelda) est gere
 	PVRRenderer::Get()->DrawBackground( img, ( w[0] >> 16 ) / 4.0f, ( w[2] >> 16 ) / 4.0f, ( w[0] & 0xffff ) >> 2, ( w[2] & 0xffff ) >> 2,
 		s16( w[1] >> 16 ) / 4.0f, s16( w[3] >> 16 ) / 4.0f, ( w[1] & 0xffff ) / 4.0f, ( w[3] & 0xffff ) / 4.0f, sw, sh );
@@ -4478,6 +4488,307 @@ inline f32 RoundTex( f32 x )
 	return (f32)(s32)( x + 0.5f );
 }
 
+//*****************************************************************************
+// Images hors ecran (rendu dans une texture) : quand l'image couleur n'est pas
+// un tampon affiche par le VI, les rectangles (copie, remplissage) sont dessines
+// par le SH4 directement en RDRAM, comme le ferait le RDP ; les triangles ne
+// vont plus a l'ecran. Le jeu peut ensuite s'en servir comme texture
+// (Pokemon Stadium : ecran Game Pak Check, menus).
+//*****************************************************************************
+bool gRdpOffscreen = false;
+u32 gFbDirtyLo = ~0u, gFbDirtyHi = 0, gFbDirtyFrame = 0;
+static u32 sViOrig[4];
+
+static inline u16 RdHalf( u32 a ) { return *(const u16 *)( g_pu8RamBase + ( ( a & 0x7ffffe ) ^ 2 ) ); }
+static inline u8 RdByte( u32 a ) { return g_pu8RamBase[ ( a & 0x7fffff ) ^ 3 ]; }
+static inline u16 IAto5551( u32 i, u32 a ) { u32 c = i >> 3; return u16( ( c << 11 ) | ( c << 6 ) | ( c << 1 ) | ( a >= 0x80 ? 1 : 0 ) ); }
+
+static void FbMarkDirty( u32 lo, u32 hi )
+{
+	extern u32 gRDPFrame;
+	if( gFbDirtyFrame != gRDPFrame ) { gFbDirtyLo = ~0u; gFbDirtyHi = 0; gFbDirtyFrame = gRDPFrame; }
+	if( lo < gFbDirtyLo ) gFbDirtyLo = lo;
+	if( hi > gFbDirtyHi ) gFbDirtyHi = hi;
+}
+
+static bool IsOffscreenCI( u32 addr, u32 width, u32 size )
+{
+#ifdef DC_NOFBSOFT
+	return false;
+#endif
+	if( !sViOrig[0] || size != G_IM_SIZ_16b || addr == g_DI.Address ) return false;
+	u32 a = addr & 0x7fffff, span = width * 2 * 16;
+	for( int i = 0; i < 4; i++ )
+		if( sViOrig[i] && ( sViOrig[i] - a < span || a - sViOrig[i] < span ) ) return false;
+	return true;
+}
+
+static void UpdateOffscreen()
+{
+#ifdef DC_NOFBSOFT
+	gRdpOffscreen = false; return;
+#endif
+	u32 o = Memory_VI_GetRegister( VI_ORIGIN_REG ) & 0x7fffff;
+	if( o && o != sViOrig[0] && o != sViOrig[1] && o != sViOrig[2] && o != sViOrig[3] )
+	{
+		sViOrig[3] = sViOrig[2]; sViOrig[2] = sViOrig[1]; sViOrig[1] = sViOrig[0]; sViOrig[0] = o;
+	}
+	gRdpOffscreen = IsOffscreenCI( g_CI.Address, g_CI.Width, g_CI.Size );
+}
+
+//*****************************************************************************
+// Saut d'image : une liste qui dessine hors ecran (textures composees une seule
+// fois) doit quand meme etre executee. Parcours rapide de la liste (GBI2).
+//*****************************************************************************
+bool gDLGbi2 = false;
+static bool DLHasOffscreen( u32 pc )
+{
+	if( !gDLGbi2 ) return false;
+	u32 seg[16];
+	for( int i = 0; i < 16; i++ ) seg[i] = g_dwSegment[i];
+	u32 stack[20]; int sp = 0;
+	for( u32 n = 0; n < 30000; n++ )
+	{
+		pc &= 0x7ffff8;
+		if( pc + 8 > gRamSize ) return false;
+		u32 c0 = g_pu32RamBase[ pc >> 2 ], c1 = g_pu32RamBase[ ( pc >> 2 ) + 1 ];
+		pc += 8;
+		switch( c0 >> 24 )
+		{
+		case 0xde:
+		{
+			u32 a = ( seg[ ( c1 >> 24 ) & 15 ] & 0xffffff ) + ( c1 & 0xffffff );
+			if( ( ( c0 >> 16 ) & 0xff ) == 0 ) { if( sp >= 20 ) return false; stack[ sp++ ] = pc; }
+			pc = a;
+			break;
+		}
+		case 0xdf:
+			if( sp == 0 ) return false;
+			pc = stack[ --sp ];
+			break;
+		case 0xdb:
+			if( ( ( c0 >> 16 ) & 0xff ) == 6 ) seg[ ( ( c0 & 0xffff ) >> 2 ) & 15 ] = c1;
+			break;
+		case 0xff:
+		{
+			u32 a = ( seg[ ( c1 >> 24 ) & 15 ] & 0xffffff ) + ( c1 & 0xffffff );
+			if( IsOffscreenCI( a, ( c0 & 0xfff ) + 1, ( c0 >> 19 ) & 3 ) ) return true;
+			break;
+		}
+		}
+	}
+	return false;
+}
+
+// Texel du tile en RGBA5551 (format N64), alpha 0 si transparent
+static inline u16 FetchTexel( const TextureInfo & ti, s32 s, s32 t )
+{
+	if( s < ti.Left ) s = ti.Left; else if( s >= ti.Left + ti.Width ) s = ti.Left + ti.Width - 1;
+	if( t < ti.Top ) t = ti.Top; else if( t >= ti.Top + ti.Height ) t = ti.Top + ti.Height - 1;
+	u32 row = ti.Address + t * ti.Pitch;
+	u32 sw = ( ti.IsSwapped() && ( t & 1 ) ) ? 4 : 0;
+	switch( ti.GetSize() )
+	{
+	case G_IM_SIZ_32b:
+	{
+		u32 b = row + s * 4;
+		return u16( ( ( RdByte( b ) >> 3 ) << 11 ) | ( ( RdByte( b + 1 ) >> 3 ) << 6 ) | ( ( RdByte( b + 2 ) >> 3 ) << 1 ) | ( RdByte( b + 3 ) >= 0x80 ) );
+	}
+	case G_IM_SIZ_16b:
+	{
+		u16 p = RdHalf( ( row + s * 2 ) ^ sw );
+		if( ti.GetFormat() == G_IM_FMT_IA ) return IAto5551( p >> 8, p & 0xff );
+		return p;
+	}
+	case G_IM_SIZ_8b:
+	{
+		u8 b = RdByte( ( row + s ) ^ sw );
+		switch( ti.GetFormat() )
+		{
+		case G_IM_FMT_CI: { const u16 * pal = (const u16 *)&gTextureMemory[ ti.TmemPalAddress << 3 ]; return pal[ b ^ 1 ]; }
+		case G_IM_FMT_IA: { u32 i = ( b >> 4 ) * 17, al = ( b & 15 ) * 17; return IAto5551( i, al ); }
+		default: return IAto5551( b, b );
+		}
+	}
+	default:
+	{
+		u8 b = RdByte( ( row + ( s >> 1 ) ) ^ sw );
+		u32 n = ( s & 1 ) ? ( b & 15 ) : ( b >> 4 );
+		switch( ti.GetFormat() )
+		{
+		case G_IM_FMT_CI: { const u16 * pal = (const u16 *)&gTextureMemory[ ti.TmemPalAddress << 3 ]; return pal[ n ^ 1 ]; }
+		case G_IM_FMT_IA: { u32 i = ( n >> 1 ) * 36; return IAto5551( i, ( n & 1 ) ? 255 : 0 ); }
+		default: return IAto5551( n * 17, n * 17 );
+		}
+	}
+	}
+}
+
+u32 gCIWidth = 320;
+u32 gRawPrim = 0xffffffff, gRawEnv = 0xffffffff, gRawBlend = 0;
+
+// Combineur et melangeur du RDP, en entiers 8 bits (rectangles hors ecran)
+struct SoftShader
+{
+	u8 a0, b0, c0, d0, Aa0, Ab0, Ac0, Ad0, a1, b1, c1, d1, Aa1, Ab1, Ac1, Ad1;
+	bool two, usesTex, blend; u32 acmp; u8 aref;
+	u32 bP, bA, bM, bB;
+	s32 prim[4], env[4];
+
+	static void Split( u32 c, s32 * o ) { o[0] = c >> 24; o[1] = ( c >> 16 ) & 255; o[2] = ( c >> 8 ) & 255; o[3] = c & 255; }
+	void Setup()
+	{
+		u32 m0 = gRDPMux.cmd0, m1 = gRDPMux.cmd1;
+		a0 = ( m0 >> 20 ) & 15; c0 = ( m0 >> 15 ) & 31; Aa0 = ( m0 >> 12 ) & 7; Ac0 = ( m0 >> 9 ) & 7; a1 = ( m0 >> 5 ) & 15; c1 = m0 & 31;
+		b0 = ( m1 >> 28 ) & 15; b1 = ( m1 >> 24 ) & 15; Aa1 = ( m1 >> 21 ) & 7; Ac1 = ( m1 >> 18 ) & 7; d0 = ( m1 >> 15 ) & 7; Ab0 = ( m1 >> 12 ) & 7; Ad0 = ( m1 >> 9 ) & 7; d1 = ( m1 >> 6 ) & 7; Ab1 = ( m1 >> 3 ) & 7; Ad1 = m1 & 7;
+		two = gRDPOtherMode.cycle_type == 1;	// 2 cycles
+		usesTex = true;
+		Split( gRawPrim, prim ); Split( gRawEnv, env );
+		u32 om = gRDPOtherMode._u32[0];
+		blend = ( om & 0x4000 ) != 0;		// force_bl
+		u32 sh = two ? 16 : 18;			// cycle 2 du melangeur en 2 cycles, sinon cycle 1
+		bP = ( om >> ( sh + 12 ) ) & 3; bA = ( om >> ( sh + 8 ) ) & 3; bM = ( om >> ( sh + 4 ) ) & 3; bB = ( om >> sh ) & 3;
+		acmp = gRDPOtherMode.alpha_compare;
+		aref = gRawBlend & 255;
+	}
+	// entree couleur (n = 0 A, 1 B, 2 C, 3 D)
+	static inline s32 InC( u32 sel, int n, const s32 * comb, const s32 * tex, const s32 * prim, const s32 * env, int k )
+	{
+		switch( sel )
+		{
+		case 0: return comb[k];
+		case 1: case 2: return tex[k];
+		case 3: return prim[k];
+		case 4: return 255;			// ombrage : blanc pour un rectangle
+		case 5: return env[k];
+		case 6: return n == 0 ? 255 : 0;	// 1 (A), CENTER/SCALE ~0
+		case 7: return n == 2 ? comb[3] : 0;	// COMB_A en C, sinon bruit/K4/0
+		case 8: return n == 2 ? tex[3] : 0;
+		case 9: return n == 2 ? tex[3] : 0;
+		case 10: return n == 2 ? prim[3] : 0;
+		case 11: return n == 2 ? 255 : 0;
+		case 12: return n == 2 ? env[3] : 0;
+		default: return 0;
+		}
+	}
+	static inline s32 InA( u32 sel, int n, const s32 * comb, const s32 * tex, const s32 * prim, const s32 * env )
+	{
+		switch( sel )
+		{
+		case 0: return n == 2 ? 0 : comb[3];		// LOD en C
+		case 1: case 2: return tex[3];
+		case 3: return prim[3];
+		case 4: return 255;
+		case 5: return env[3];
+		case 6: return n == 2 ? 0 : 255;
+		default: return 0;
+		}
+	}
+	static inline s32 Cl( s32 v ) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+	void Cycle( u32 A, u32 B, u32 C, u32 D, u32 AA, u32 AB, u32 AC, u32 AD, const s32 * comb, const s32 * tex, s32 * out )
+	{
+		for( int k = 0; k < 3; k++ )
+			out[k] = Cl( ( ( InC( A, 0, comb, tex, prim, env, k ) - InC( B, 1, comb, tex, prim, env, k ) ) * InC( C, 2, comb, tex, prim, env, k ) + 128 ) / 256 + InC( D, 3, comb, tex, prim, env, k ) );
+		out[3] = Cl( ( ( InA( AA, 0, comb, tex, prim, env ) - InA( AB, 1, comb, tex, prim, env ) ) * InA( AC, 2, comb, tex, prim, env ) + 128 ) / 256 + InA( AD, 3, comb, tex, prim, env ) );
+	}
+	inline void Pixel( u16 * dst, u16 texel )
+	{
+		s32 tex[4] = { ( ( texel >> 11 ) & 31 ) * 255 / 31, ( ( texel >> 6 ) & 31 ) * 255 / 31, ( ( texel >> 1 ) & 31 ) * 255 / 31, ( texel & 1 ) ? 255 : 0 };
+		s32 c[4] = { 0, 0, 0, 0 }, o[4];
+		Cycle( a0, b0, c0, d0, Aa0, Ab0, Ac0, Ad0, c, tex, o );
+		if( two ) { s32 o2[4]; Cycle( a1, b1, c1, d1, Aa1, Ab1, Ac1, Ad1, o, tex, o2 ); o[0] = o2[0]; o[1] = o2[1]; o[2] = o2[2]; o[3] = o2[3]; }
+		if( acmp == 1 && o[3] < aref ) return;
+		if( acmp == 1 && o[3] == 0 ) return;
+		if( blend )
+		{
+			u16 m = *dst;
+			s32 mem[3] = { ( ( m >> 11 ) & 31 ) * 255 / 31, ( ( m >> 6 ) & 31 ) * 255 / 31, ( ( m >> 1 ) & 31 ) * 255 / 31 };
+			s32 bc[3]; Split( gRawBlend, bc ); 
+			s32 a = bA == 0 ? o[3] : bA == 2 ? 255 : 0;
+			s32 b = bB == 0 ? 255 - a : bB == 2 ? 255 : bB == 1 ? 255 : 0;
+			if( a + b == 0 ) return;
+			for( int k = 0; k < 3; k++ )
+			{
+				s32 P = bP == 0 ? o[k] : bP == 1 ? mem[k] : bP == 2 ? bc[k] : 0;
+				s32 M = bM == 0 ? o[k] : bM == 1 ? mem[k] : bM == 2 ? bc[k] : 0;
+				o[k] = Cl( ( P * a + M * b ) / ( a + b ) );
+			}
+			o[3] = 255;
+		}
+		*dst = u16( ( ( o[0] >> 3 ) << 11 ) | ( ( o[1] >> 3 ) << 6 ) | ( ( o[2] >> 3 ) << 1 ) | ( o[3] >= 128 ? 1 : ( blend ? 1 : 0 ) ) );
+	}
+};
+
+static void SoftTexRect( const RDP_TexRect & tr )
+{
+	const bool copy = ( g_dwOtherModeH & G_CYC_COPY ) == G_CYC_COPY;
+	const TextureInfo & ti( gRDPStateManager.GetTextureInfo( tr.tile_idx ) );
+	if( ti.Width == 0 || ti.Height == 0 ) return;
+	s32 x0 = tr.x0 >> 2, y0 = tr.y0 >> 2, x1 = tr.x1 >> 2, y1 = tr.y1 >> 2;
+	if( copy ) { x1++; y1++; }
+	s32 W = g_CI.Width;
+	if( x0 < 0 ) x0 = 0;
+	if( x1 > W ) x1 = W;
+	if( y1 > y0 + 1024 ) y1 = y0 + 1024;
+	f32 dsdx = tr.dsdx / 1024.0f, dtdy = tr.dtdy / 1024.0f;
+	if( copy ) dsdx /= 4.0f;
+	f32 s0 = tr.s / 32.0f, t0 = tr.t / 32.0f;
+	if( s0 < ti.Left ) s0 += ti.Left;
+	if( t0 < ti.Top ) t0 += ti.Top;
+	u32 base = g_CI.Address & 0x7fffff;
+	if( copy )
+	{
+		const bool acmp = gRDPOtherMode.alpha_compare != 0;
+		for( s32 y = y0; y < y1; y++ )
+		{
+			u32 row = base + ( y * W ) * 2;
+			if( row + W * 2 > gRamSize ) break;
+			s32 t = s32( t0 + ( y - y0 ) * dtdy );
+			f32 s = s0;
+			for( s32 x = x0; x < x1; x++, s += dsdx )
+			{
+				u16 p = FetchTexel( ti, s32( s ), t );
+				if( acmp && !( p & 1 ) ) continue;
+				*(u16 *)( g_pu8RamBase + ( ( row + x * 2 ) ^ 2 ) ) = p;
+			}
+		}
+	}
+	else
+	{
+		SoftShader sh;
+		sh.Setup();
+		for( s32 y = y0; y < y1; y++ )
+		{
+			u32 row = base + ( y * W ) * 2;
+			if( row + W * 2 > gRamSize ) break;
+			s32 t = s32( t0 + ( y - y0 ) * dtdy );
+			f32 s = s0;
+			for( s32 x = x0; x < x1; x++, s += dsdx )
+			{
+				u16 * d = (u16 *)( g_pu8RamBase + ( ( row + x * 2 ) ^ 2 ) );
+				sh.Pixel( d, sh.usesTex ? FetchTexel( ti, s32( s ), t ) : 0 );
+			}
+		}
+	}
+	FbMarkDirty( base + y0 * W * 2, base + y1 * W * 2 );
+}
+
+static void SoftFillRect( u32 x0, u32 y0, u32 x1, u32 y1 )
+{
+	u32 W = g_CI.Width;
+	if( x1 >= W ) x1 = W - 1;
+	if( y1 > y0 + 1024 ) y1 = y0 + 1024;
+	u32 base = g_CI.Address & 0x7fffff;
+	for( u32 y = y0; y <= y1; y++ )
+	{
+		u32 row = base + y * W * 2;
+		if( row + W * 2 > gRamSize ) break;
+		for( u32 x = x0; x <= x1; x++ )
+			*(u16 *)( g_pu8RamBase + ( ( row + x * 2 ) ^ 2 ) ) = u16( ( x & 1 ) ? g_dwFillColor : ( g_dwFillColor >> 16 ) );
+	}
+	FbMarkDirty( base + y0 * W * 2, base + ( y1 + 1 ) * W * 2 );
+}
+
 void DLParser_TexRect( MicroCodeCommand command )
 {
 	RDP_TexRect tex_rect;
@@ -4494,6 +4805,7 @@ void DLParser_TexRect( MicroCodeCommand command )
 	tex_rect.cmd1 = command.cmd1;
 	tex_rect.cmd2 = command2.cmd1;
 	tex_rect.cmd3 = command3.cmd1;
+	if( gRdpOffscreen ) { SoftTexRect( tex_rect ); return; }
 
 	tVector2 d( tex_rect.dsdx / 1024.0f, tex_rect.dtdy / 1024.0f );
 	tVector2 xy0( tex_rect.x0 / 4.0f, tex_rect.y0 / 4.0f );
@@ -4623,6 +4935,7 @@ void DLParser_FillRect( MicroCodeCommand command )
 	// Note, in some modes, the right/bottom lines aren't drawn
 
 	DL_PF("    (%d,%d) (%d,%d)", x0, y0, x1, y1);
+	if( gRdpOffscreen ) { SoftFillRect( x0 >> 2, y0 >> 2, x1 >> 2, y1 >> 2 ); return; }
 
 	// TODO - In 1/2cycle mode, skip bottom/right edges!?
 
@@ -4745,6 +5058,11 @@ void DLParser_SetCImg( MicroCodeCommand command )
 	g_CI.Format = format;
 	g_CI.Size = size;
 	g_CI.Width = width;
+	gCIWidth = width;
+	UpdateOffscreen();
+#ifdef DC_CIMGLOG
+	{ static u32 sLast, sN; if( ( g_CI.Address != sLast || g_CI.Size != 2 ) && ( gRdpOffscreen || g_CI.Width != 320 || g_CI.Size != 2 ) && sN++ < 400 ) { sLast = g_CI.Address; dbgio_printf( "CIMG %08lx w %lu siz %lu off %d vi %lu orig %08lx\n", g_CI.Address, g_CI.Width, g_CI.Size, (int)gRdpOffscreen, CPU_GetVerticalInterruptCount(), Memory_VI_GetRegister( VI_ORIGIN_REG ) ); } }
+#endif
 }
 
 //*****************************************************************************
@@ -5066,6 +5384,7 @@ void DLParser_SetBlendColor( MicroCodeCommand command )
 	use(b);
 
 	DL_PF("    RGBA: %d %d %d %d", r, g, b, a);
+	{ extern u32 gRawBlend; gRawBlend = command.cmd1; }
 
 	mpRenderer->SetAlphaRef(a);
 }
@@ -5088,6 +5407,7 @@ void DLParser_SetPrimColor( MicroCodeCommand command )
 
 	DL_PF("    M:%d L:%d RGBA: %d %d %d %d", m, l, r, g, b, a);
 
+	{ extern u32 gRawPrim; gRawPrim = command.cmd1; }
 	mpRenderer->SetPrimitiveColor( RGBA_MAKE(r, g, b, a) );
 }
 
@@ -5103,5 +5423,6 @@ void DLParser_SetEnvColor( MicroCodeCommand command )
 
 	DL_PF("    RGBA: %d %d %d %d", r, g, b, a);
 
+	{ extern u32 gRawEnv; gRawEnv = command.cmd1; }
 	mpRenderer->SetEnvColor( RGBA_MAKE(r, g, b, a) );
 }

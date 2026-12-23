@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // Various stuff to map an address onto the correct memory region
 
 #include "stdafx.h"
+#include <kos/dbgio.h>
 #include "FrontDC.h"
 #include <malloc.h>
 #include "Memory.h"
@@ -879,6 +880,9 @@ void MemoryDoDP()
 		DBGConsole_Msg(0, "DP: S: %08x C: %08x E: %08x Cmd:%08x%08x %s", dpc_start, dpc_current, dpc_end, command._u32[1], command._u32[0], desc );
 #endif
 
+#ifdef DC_DPLOG
+		{ static u32 sN; if( sN++ < 600 ) dbgio_printf( "DP %08lx %08lx%08lx st %08lx vi %lu\n", (unsigned long)dpc_current, (unsigned long)command._u32[1], (unsigned long)command._u32[0], (unsigned long)Memory_DPC_GetRegister( DPC_STATUS_REG ), (unsigned long)CPU_GetVerticalInterruptCount() ); }
+#endif
 		if ( command._u8[7] == G_RDPFULLSYNC )
 		{
 			DBGConsole_Msg( 0, "FullSync: Executing DP interrupt" );

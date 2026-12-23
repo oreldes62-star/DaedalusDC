@@ -1,3 +1,4 @@
+#include <kos/dbgio.h>
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
  *   Mupen64plus-rsp-hle - jpeg.c                                          *
  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
@@ -287,6 +288,9 @@ static void jpeg_decode_std(struct hle_t* hle,
                       qtableU_ptr,
                       qtableV_ptr);
 
+#ifdef DC_TASKLOG
+    { extern u32 CPU_GetVerticalInterruptCount(); static u32 sN; if( CPU_GetVerticalInterruptCount() >= 1380 && sN++ < 3000 ) dbgio_printf( "JPG buf %08lx mb %lu mode %lu q %08lx %08lx %08lx fl %lx\n", (unsigned long)address, (unsigned long)macroblock_count, (unsigned long)mode, (unsigned long)qtableY_ptr, (unsigned long)qtableU_ptr, (unsigned long)qtableV_ptr, (unsigned long)*dmem_u32(hle, TASK_FLAGS) ); }
+#endif
     if (mode != 0 && mode != 2) {
         HleWarnMessage(hle->user_defined,
                        "jpeg_decode_%s: invalid mode %d", version, mode);
@@ -655,6 +659,9 @@ int RSP_JPEG_Task()
 	size >>= 1;
 	const u8 * p = (const u8 *)dram_u32( &h, ucode );
 	u32 sum = 0; for( u32 i = 0; i < size; i++ ) sum += p[i];
+#ifdef DC_TASKLOG
+	{ extern u32 CPU_GetVerticalInterruptCount(); static u32 sN; if( CPU_GetVerticalInterruptCount() >= 1380 && sN++ < 200 ) dbgio_printf( "JPGSUM %lx ucode %08lx size %lu\n", (unsigned long)sum, (unsigned long)ucode, (unsigned long)size ); }
+#endif
 	switch( sum )
 	{
 	case 0x278:		return 2;

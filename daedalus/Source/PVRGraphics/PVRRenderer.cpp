@@ -861,6 +861,15 @@ void PVRRenderer::RecompileHeader()
 		cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
 		cxt.depth.write = list != PVR_LIST_TR_POLY ? PVR_DEPTHWRITE_ENABLE : PVR_DEPTHWRITE_DISABLE;
 	}
+	else if( list != PVR_LIST_OP_POLY && sTris3D )
+	{
+		// Sans Z apres la 3D, en liste PT / TR : ces listes passent apres toute la
+		// liste opaque, ALWAYS les mettrait devant ce qui est dessine ensuite
+		// (Smash, Chateau d'Hyrule : toit de la tour devant Mario). On compare
+		// avec leur vraie profondeur, sans l'ecrire. L'interface (w = 1) reste devant.
+		cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
+		cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
+	}
 	else
 	{
         // ZBuffer vollständig deaktivieren
@@ -1132,8 +1141,11 @@ bool PVRRenderer::FillRect( const tVector2 & xy0, const tVector2 & xy1, u32 colo
 inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu, float tv, uint32_t color)
 {
     // Vertex mit Daten füllen
-    v.pos.x = x * m_fScreenMultX;
-    v.pos.y = y * m_fScreenMultY;
+    // Coordonnees de l'image couleur : 640 de large = 1:1, 320 = x2 (comme le scissor)
+    extern u32 gCIWidth;
+    f32 rm = ( gCIWidth >= 256 && gCIWidth <= 640 ) ? 640.0f / f32( gCIWidth ) : 2.0f;
+    v.pos.x = x * m_fScreenMultX * ( rm * 0.5f );
+    v.pos.y = y * m_fScreenMultY * ( rm * 0.5f );
     // Profondeur selon l'ordre de dessin : avant toute 3D (fonds), au fond ;
     // apres (interface, textes), devant. Croissante dans chaque cas.
     v.pos.z = 1.0e9f;	// rectangle 2D : jamais de brouillard
@@ -1586,6 +1598,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 	GfxProfScope _gps( 2 );
 #endif
 
+    { extern bool gRdpOffscreen; if( gRdpOffscreen ) return; }	// rendu dans une texture : pas a l'ecran
     count = ScissorTris( v, count );
     // Sans Z-buffer, la N64 dessine dans l'ordre d'envoi. Le PowerVR trie par
     // profondeur : on donne a ces triangles une profondeur qui suit l'ordre,

@@ -665,8 +665,11 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 	else
 	{
 		// See if we need to update this texture.
-		if (gRDPFrame == p_entry->FrameLastUsed ||
-			( gRDPFrame < p_entry->FrameLastUpdated + gCheckTextureHashFrequency && pti->Width * pti->Height > 256 ) )
+		extern u32 gFbDirtyLo, gFbDirtyHi, gFbDirtyFrame;
+		const bool fbw = gFbDirtyFrame >= p_entry->FrameLastUpdated && pti->Address < gFbDirtyHi
+			&& pti->Address + pti->Pitch * ( pti->Top + pti->Height ) > gFbDirtyLo;
+		if (!fbw && ( gRDPFrame == p_entry->FrameLastUsed ||
+			( gRDPFrame < p_entry->FrameLastUpdated + gCheckTextureHashFrequency && pti->Width * pti->Height > 256 ) ))
 		{
 			p_entry->NumUses++;
 			p_entry->FrameLastUsed = gRDPFrame;

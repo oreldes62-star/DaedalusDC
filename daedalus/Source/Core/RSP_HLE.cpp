@@ -270,7 +270,7 @@ void RSP_HLE_ExecuteTask()
 
 #ifdef DC_TASKLOG
 	const u32 gVerticalInterrupts = CPU_GetVerticalInterruptCount();
-	const bool tl = gVerticalInterrupts >= DC_TASKLOG;
+	const bool tl = gVerticalInterrupts >= DC_TASKLOG && g_pTask->t.type != M_AUDTASK;
 	if( tl ) dbgio_printf( "TASK> type=%lu uc=%08lx data=%08lx size=%lu vi=%lu\n", (unsigned long)g_pTask->t.type, (unsigned long)g_pTask->t.ucode, (unsigned long)g_pTask->t.data_ptr, (unsigned long)g_pTask->t.data_size, gVerticalInterrupts );
 #endif
 	switch ( g_pTask->t.type )	
