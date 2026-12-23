@@ -764,6 +764,7 @@ static int write_save(int kind, bool force)
 	return ok ? 1 : -1;
 }
 
+static bool warned_once = false;
 /* writes what changed; the message goes over the game */
 static void flush_saves()
 {
@@ -782,7 +783,12 @@ static void flush_saves()
 	if (done > 0)
 		toast(storage_is_sd() ? "Game saved (SD card)" : "Game saved (VMU)");
 	else if (done < 0)
-		toast(storage_is_sd() || vmustate_available() ? "Game NOT saved: no space left?" : "Game NOT saved: no VMU", 5000);
+	{
+		/* Une seule fois par partie : le jeu reecrit souvent sa sauvegarde */
+		if (!warned_once)
+			toast(storage_is_sd() || vmustate_available() ? "Game NOT saved: VMU full?" : "Game NOT saved: no VMU", 6000);
+		warned_once = true;
+	}
 #ifdef DC_STAT
 	printf("[SAVE] dirty=%lx result=%d\n", (unsigned long) d, done);
 #endif
@@ -2127,6 +2133,7 @@ int main(int argc, char** argv)
 			continue;
 		}
 		game_loaded = true;
+		warned_once = false;
 		rom_crc = Emu_RomKey();
 		gamedata_add_recent(rom_filename);
 		rom_browser.Invalidate();

@@ -33,7 +33,7 @@ namespace
 	static const u32	CHUNK_SIZE = 32 * 1024;
 	static const u32	MIN_CHUNKS = 64;					// 2 Mo
 	static const u32	RESERVE = 3 * 1024 * 1024;		// laisse au reste du programme
-	static const u32	READ_AHEAD = 4;
+	static const u32	READ_AHEAD = 8;
 
 	static const u32	INVALID_ADDRESS = u32( ~0 );
 }

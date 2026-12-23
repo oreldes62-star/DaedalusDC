@@ -827,6 +827,7 @@ static void DLParser_GBI2_RDPHalf_2( MicroCodeCommand command );
 static void DLParser_GBI1_BranchZ( MicroCodeCommand command );
 static void DLParser_GBI2_SpNoop( MicroCodeCommand command );
 static void DLParser_GBI2_LoadUCode( MicroCodeCommand command );
+static void DLParser_S2DEX_BgCopy( MicroCodeCommand command );
 static void DLParser_GBI2_BranchZ( MicroCodeCommand command );
 
 //*****************************************************************************
@@ -1328,6 +1329,11 @@ void DLParser_SetuCode( u32 ucode )
 		SetCommand( G_GBI2_GEOMETRYMODE		, DLParser_GBI2_GeometryMode );
 		SetCommand( G_GBI2_POPMTX			, DLParser_GBI2_PopMtx );
 		SetCommand( G_GBI2_TEXTURE			, DLParser_GBI2_Texture );
+#ifndef DC_NOBG
+		// S2DEX charge par G_LOAD_UCODE (fonds pre-calcules de Zelda) : copie du fond
+		SetCommand( 0x0a					, DLParser_S2DEX_BgCopy );
+		SetCommand( 0x09					, DLParser_S2DEX_BgCopy );
+#endif
 		SetCommand( G_GBI2_SUBMODULE		, DLParser_GBI2_SubModule );
 
 		SetCommand( G_GBI2_NOOP				, DLParser_GBI2_Noop );
@@ -2048,8 +2054,37 @@ void DLParser_GBI2_SpNoop( MicroCodeCommand command )
 	}
 }
 
+//*****************************************************************************
+// Fond pre-calcule (S2DEX gSPBgRectCopy / gSPBgRect1Cyc), structure uObjBg :
+// mot0 imageX|imageW, mot1 frameX|frameW, mot2 imageY|imageH, mot3 frameY|frameH
+// (u10.2), mot4 image, mot5 imageLoad|fmt|siz, mot6 pal|flip, mot7 scaleW|scaleH
+//*****************************************************************************
+void DLParser_S2DEX_BgCopy( MicroCodeCommand command )
+{
+	u32 a = RDPSegAddr( command.cmd1 ) & ~3;
+	if( a + 32 > MAX_RAM_ADDRESS ) return;
+	const u32 * w = &g_pu32RamBase[ a >> 2 ];
+	u32 img = RDPSegAddr( w[4] );
+	u32 fmt = ( w[5] >> 8 ) & 0xff, siz = w[5] & 0xff;
+	f32 sw = 1.0f, sh = 1.0f;
+	if( ( command.cmd0 >> 24 ) == 0x09 )
+	{
+		u32 k = w[7];
+		if( k >> 16 ) sw = f32( k >> 16 ) / 1024.0f;
+		if( k & 0xffff ) sh = f32( k & 0xffff ) / 1024.0f;
+	}
+#ifdef DC_DUMPVI
+	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
+		dbgio_printf( "BG %08lx %08lx %08lx %08lx img %08lx fmt %lu siz %lu sc %d %d\n", w[0], w[1], w[2], w[3], img, fmt, siz, (int)( sw * 1000 ), (int)( sh * 1000 ) ); }
+#endif
+	if( fmt != 0 || siz != 2 ) return;	// seul le RGBA16 (JPEG decode de Zelda) est gere
+	PVRRenderer::Get()->DrawBackground( img, ( w[0] >> 16 ) / 4.0f, ( w[2] >> 16 ) / 4.0f, ( w[0] & 0xffff ) >> 2, ( w[2] & 0xffff ) >> 2,
+		s16( w[1] >> 16 ) / 4.0f, s16( w[3] >> 16 ) / 4.0f, ( w[1] & 0xffff ) / 4.0f, ( w[3] & 0xffff ) / 4.0f, sw, sh );
+}
+
 void DLParser_GBI2_LoadUCode( MicroCodeCommand command )
 {
+	return;	// S2DEX <-> F3DEX2 (Zelda) : la liste continue dans le meme analyseur
 	DL_PF( "~*G_LOAD_UCODE!" );
 	static bool shown = false;
 	if (!shown )

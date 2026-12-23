@@ -878,6 +878,10 @@ void PVRRenderer::RecompileHeader()
 		           && ( gRDPOtherMode._u32[0] & 0xcccc0000 ) == BLEND_FOG_ASHADE1;
 	}
 	cxt.gen.fog_type = m_bHwFog ? PVR_FOG_VERTEX : PVR_FOG_DISABLE;
+#ifdef DC_DUMPVI
+	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); static u32 sN; if( m_bHwFog && vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN && sN++ < 20 )
+		dbgio_printf( "FOG fm=%d fo=%d col=%08lx om=%08lx geo=%d\n", (int)m_fFogMult, (int)m_fFogOffset, m_dwFogColor, gRDPOtherMode._u32[0], (int)m_bFogEnable ); }
+#endif
 	cxt.gen.specular = ( mUseOffset || m_bHwFog ) ? PVR_SPECULAR_ENABLE : PVR_SPECULAR_DISABLE;
 	if( mUseTexture )
 	{
@@ -894,6 +898,63 @@ void PVRRenderer::RecompileHeader()
 		return;
 	pvr_poly_compile(&hdr, &cxt);
 	sLastCxt = cxt; sLastValid = true;
+}
+
+//*****************************************************************************
+// Fond pre-calcule RGBA16 (S2DEX BgCopy) : copie dans une texture 512x256 non
+// twiddlee, reconvertie seulement si l'image change (echantillons), dessinee en
+// liste opaque sans test de profondeur : elle recouvre ce qui a ete dessine
+// avant (comme la N64) et garde leur Z pour la suite (Link devant les meubles)
+//*****************************************************************************
+void PVRRenderer::DrawBackground( u32 img, f32 ix, f32 iy, u32 iw, u32 ih, f32 fx, f32 fy, f32 fw, f32 fh, f32 sw, f32 sh )
+{
+	enum { BW = 512, BH = 256 };
+	static pvr_ptr_t sTex = NULL;
+	static u32 sImg = 0, sHash = 0, sW = 0, sH = 0;
+	if( iw == 0 || ih == 0 || iw > BW || ih > BH || ( iw & 15 ) || ( img & 3 ) || img + iw * ih * 2 > gRamSize ) return;
+	if( !sTex ) { sTex = pvr_mem_malloc( BW * BH * 2 ); if( !sTex ) return; }
+	const u32 * src = (const u32 *)( g_pu8RamBase + img );
+	u32 nw = iw * ih / 2, h = nw;
+	for( u32 i = 0; i < nw; i += 61 ) h = ( h * 33 ) ^ src[i];
+	if( img != sImg || h != sHash || iw != sW || ih != sH )
+	{
+		sImg = img; sHash = h; sW = iw; sH = ih;
+		static u32 sRow[ BW / 2 ] __attribute__((aligned(32)));
+		u16 * dst = (u16 *)sTex;
+		for( u32 y = 0; y < ih; y++, dst += BW )
+		{
+			for( u32 x = 0; x < iw / 2; x++ )
+			{
+				u32 p = *src++;		// deux pixels N64 RGBA5551 -> ARGB1555 opaques
+				sRow[x] = ( p >> 17 ) | ( ( p & 0xfffe ) << 15 ) | 0x80008000;
+			}
+			sq_cpy( dst, sRow, iw * 2 );
+		}
+	}
+	// Morceau visible : de (fx,fy) a (fx+fw,fy+fh) a l'ecran, a partir de (ix,iy) dans l'image
+	f32 u0 = ix / BW, v0 = iy / BH, u1 = ( ix + fw / sw ) / BW, v1 = ( iy + fh / sh ) / BH;
+	f32 mu = f32( iw ) / BW, mv = f32( ih ) / BH;
+	if( u1 > mu ) u1 = mu;
+	if( v1 > mv ) v1 = mv;
+	pvr_poly_cxt_t cxt;
+	pvr_poly_hdr_t bh;
+	pvr_poly_cxt_txr( &cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_ARGB1555 | PVR_TXRFMT_NONTWIDDLED, BW, BH, sTex, PVR_FILTER_BILINEAR );
+	cxt.depth.comparison = PVR_DEPTHCMP_ALWAYS;
+	cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
+	cxt.gen.culling = PVR_CULLING_NONE;
+	cxt.txr.env = PVR_TXRENV_REPLACE;
+	pvr_poly_compile( &bh, &cxt );
+	pvr_prim( &bh, sizeof( bh ) );
+	f32 x0 = fx * m_fScreenMultX, y0 = fy * m_fScreenMultY, x1 = ( fx + fw ) * m_fScreenMultX, y1 = ( fy + fh ) * m_fScreenMultY;
+	const f32 X[4] = { x0, x0, x1, x1 }, Y[4] = { y1, y0, y1, y0 }, U[4] = { u0, u0, u1, u1 }, V[4] = { v1, v0, v1, v0 };
+	pvr_vertex_t q;
+	for( int k = 0; k < 4; k++ )
+	{
+		q.flags = k == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+		q.x = X[k]; q.y = Y[k]; q.z = 0.0000001f; q.u = U[k]; q.v = V[k];
+		q.argb = 0xffffffff; q.oargb = 0;
+		pvr_prim( &q, sizeof( q ) );
+	}
 }
 
 bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVector2 & uv0, const tVector2 & uv1 )

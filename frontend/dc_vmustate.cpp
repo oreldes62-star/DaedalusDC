@@ -41,12 +41,42 @@ bool vmustate_available()
 	return first_vmu(v);
 }
 
+/* Liste des cartes memoire branchees (/vmu/a1, /vmu/a2, /vmu/b1...) */
+static int list_vmus(char out[8][16])
+{
+	file_t d = fs_open("/vmu", O_DIR | O_RDONLY);
+	if (d == FILEHND_INVALID)
+		return 0;
+	const dirent_t *e;
+	int n = 0;
+	while ((e = fs_readdir(d)) && n < 8)
+	{
+		if (e->name[0] == '.')
+			continue;
+		snprintf(out[n++], 16, "/vmu/%.9s", e->name);
+	}
+	fs_close(d);
+	return n;
+}
+
+/* Le fichier de ce jeu s'il existe deja sur une carte, sinon sur la premiere */
 static bool vmu_name(uint32 crc, int slot, char *out)
 {
-	char v[32];
-	if (!first_vmu(v))
+	char v[8][16];
+	int n = list_vmus(v);
+	if (!n)
 		return false;
-	sprintf(out, "%s/N%08X_%d", v, (unsigned) crc, slot);
+	for (int i = 0; i < n; i++)
+	{
+		sprintf(out, "%s/N%08X_%d", v[i], (unsigned) crc, slot);
+		file_t f = fs_open(out, O_RDONLY);
+		if (f != FILEHND_INVALID)
+		{
+			fs_close(f);
+			return true;
+		}
+	}
+	sprintf(out, "%s/N%08X_%d", v[0], (unsigned) crc, slot);
 	return true;
 }
 
@@ -98,6 +128,8 @@ bool vmustate_save_mem(const uint8 *data, uint32 size, uint32 crc, int slot, con
 	char dst[64];
 	if (!vmu_name(crc, slot, dst))
 		return false;
+	char vm[8][16];
+	int nv = list_vmus(vm);
 	vmu_pkg_t pkg;
 	memset(&pkg, 0, sizeof(pkg));
 	snprintf(pkg.desc_short, sizeof(pkg.desc_short), "N64 save");
@@ -116,13 +148,30 @@ bool vmustate_save_mem(const uint8 *data, uint32 size, uint32 crc, int slot, con
 	bool ok = false;
 	if (vmu_pkg_build(&pkg, &out, &out_size) == 0)
 	{
-		fs_unlink(dst);        /* replace an older state of this slot */
-		FILE *o = fopen(dst, "wb");
-		ok = o && fwrite(out, 1, out_size, o) == (size_t) out_size;
-		if (o)
-			ok = (fclose(o) == 0) && ok;
-		if (!ok)
-			fs_unlink(dst);   /* VMU full: do not leave half a file */
+		/* D'abord la carte qui a deja ce fichier (ou la premiere), puis les
+		   autres si elle est pleine */
+		for (int i = -1; i < nv && !ok; i++)
+		{
+			char p[64];
+			if (i < 0)
+				strcpy(p, dst);
+			else
+			{
+				sprintf(p, "%s/N%08X_%d", vm[i], (unsigned) crc, slot);
+				if (!strcmp(p, dst))
+					continue;
+			}
+			if (i < 0)
+				fs_unlink(p);        /* replace an older state of this slot */
+			FILE *o = fopen(p, "wb");
+			ok = o && fwrite(out, 1, out_size, o) == (size_t) out_size;
+			if (o)
+				ok = (fclose(o) == 0) && ok;
+			if (!ok)
+				fs_unlink(p);   /* VMU full: do not leave half a file */
+			else if (i >= 0)
+				fs_unlink(dst); /* l'ancienne copie (perimee) sur l'autre carte */
+		}
 		free(out);
 	}
 	return ok;

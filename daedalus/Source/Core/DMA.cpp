@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "RSP.h"
 #include "RSP_HLE.h"
 #include "CPU.h"
+#include <kos/dbgio.h>
 #include "ROM.h"
 #include "ROMBuffer.h"
 #include "PIF.h"
@@ -349,6 +350,9 @@ void DMA_PI_CopyToRDRAM()
 	DPF( DEBUG_MEMORY_PI, DSPrintf( "PI: Copying %d bytes of data from 0x%08x to 0x%08x", pi_length_reg, cart_address, mem_address ) );
 
 	bool copy_succeeded;
+#ifdef DC_PILOG
+	{ u32 vv = CPU_GetVerticalInterruptCount(); if( vv >= DC_PILOG && vv < DC_PILOG+1200 ) dbgio_printf( "PI %08lx -> %06lx len %lx vi=%lu\n", (unsigned long)cart_address, (unsigned long)mem_address, (unsigned long)pi_length_reg, (unsigned long)vv ); }
+#endif
 
 	if ( IsDom2Addr1( cart_address ) )
 	{

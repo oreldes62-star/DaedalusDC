@@ -190,6 +190,7 @@ public:
 	bool				TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVector2 & uv0, const tVector2 & uv1 );
 	bool				TexRectFlip( const tVector2 & xy0, const tVector2 & xy1, const tVector2 & uv0, const tVector2 & uv1 );
 	bool				FillRect( const tVector2 & xy0, const tVector2 & xy1, u32 color );
+	void				DrawBackground( u32 img, f32 ix, f32 iy, u32 iw, u32 ih, f32 fx, f32 fy, f32 fw, f32 fh, f32 sw, f32 sh );
 
 	// Alpha stuff
 	void                SetAlphaTestEnable(bool bEnable)        { m_bAlphaTestEnable = bEnable; }
