@@ -2703,8 +2703,9 @@ void DLParser_GBI1_MoveWord( MicroCodeCommand command )
 
 			DL_PF("     G_MW_FOG. Mult = 0x%04x (%f), Off = 0x%04x (%f)", wMult, wOff, 255.0f * fMult, 255.0f * fOff );
 
-			mpRenderer->SetFogMult( 255.0f * fMult );
-			mpRenderer->SetFogOffset( 255.0f * fOff );
+			// Brouillard RSP : facteur = clamp( z/w * fm + fo, 0, 255 ), fm et fo bruts (s16)
+			mpRenderer->SetFogMult( (f32)(s16)wMult );
+			mpRenderer->SetFogOffset( (f32)(s16)wOff );
 		}
 		//RDP_NOIMPL_WARN("G_MW_FOG Not Implemented");
 		break;
@@ -2849,8 +2850,9 @@ void DLParser_GBI2_MoveWord( MicroCodeCommand command )
 
 			DL_PF("     G_MW_FOG. Mult = 0x%04x (%f), Off = 0x%04x (%f)", wMult, wOff, 255.0f * fMult, 255.0f * fOff );
 
-			mpRenderer->SetFogMult( 255.0f * fMult );
-			mpRenderer->SetFogOffset( 255.0f * fOff );
+			// Brouillard RSP : facteur = clamp( z/w * fm + fo, 0, 255 ), fm et fo bruts (s16)
+			mpRenderer->SetFogMult( (f32)(s16)wMult );
+			mpRenderer->SetFogOffset( (f32)(s16)wOff );
 		}
 		break;
 	case G_MW_LIGHTCOL:

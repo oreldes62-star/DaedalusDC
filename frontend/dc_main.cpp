@@ -117,7 +117,8 @@ struct SDaedalusSettings
 	uint8 filter, skip, sound, dynarec, mempak;
 	uint8 auto_save, show_fps, menu_music, scanlines, layout;
 	uint8 buttons[PAD_BUTTONS];
-	uint8 pad[15];
+	uint8 nofog;		/* 0 = brouillard PowerVR (defaut, compatible anciennes sauvegardes) */
+	uint8 pad[14];
 };
 
 /* ---------------------------------------------------------------------
@@ -279,6 +280,7 @@ void SaveSettings()
 	s.sound = gFrontSound; s.dynarec = gFrontDynarec; s.mempak = gFrontMempak;
 	s.auto_save = auto_save; s.show_fps = show_fps; s.menu_music = menu_music;
 	s.scanlines = scanlines_level;
+	{ extern bool gHwFog; s.nofog = !gHwFog; }
 	memcpy(s.buttons, pad_custom, PAD_BUTTONS);
 	sprintf(path, "%s/" SETTINGS_FILE, vmu);
 	FILE* fp = fopen(path, "wb");
@@ -311,6 +313,7 @@ void LoadSettings()
 	gFrontSound = s.sound; gFrontDynarec = s.dynarec; gFrontMempak = s.mempak;
 	auto_save = s.auto_save; show_fps = s.show_fps; menu_music = s.menu_music;
 	scanlines_level = s.scanlines <= 3 ? s.scanlines : 0;
+	{ extern bool gHwFog; gHwFog = !s.nofog; }
 	for (int k = 0; k < PAD_BUTTONS; ++k)
 		pad_custom[k] = s.buttons[k] < ACT_COUNT ? s.buttons[k] : ACT_NONE;
 }
@@ -1628,6 +1631,8 @@ void OnChangeAutoSave(DCMenu* m, DCMenuItem* i, int v) { auto_save = v != 0; }
 void OnChangeSound(DCMenu* m, DCMenuItem* i, int v) { gFrontSound = v != 0; }
 void OnChangeCpu(DCMenu* m, DCMenuItem* i, int v) { gFrontDynarec = v != 0; }
 void OnChangeMempak(DCMenu* m, DCMenuItem* i, int v) { gFrontMempak = v != 0; }
+extern bool gHwFog;
+void OnChangeFog(DCMenu* m, DCMenuItem* i, int v) { gHwFog = v != 0; }
 
 void OnChangeMenuMusic(DCMenu* m, DCMenuItem* i, int v)
 {
@@ -1658,6 +1663,9 @@ void OnOptions(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
 	it->AddChoice("Light", 1, scanlines_level == 1);
 	it->AddChoice("Medium", 2, scanlines_level == 2);
 	it->AddChoice("Strong", 3, scanlines_level == 3);
+	it = options_menu.AddItem("Fog", OnChangeFog);
+	it->AddChoice("On", 1, gHwFog);
+	it->AddChoice("Off", 0, !gHwFog);
 	it = options_menu.AddItem("Sound", OnChangeSound);
 	it->AddChoice("On", 1, gFrontSound);
 	it->AddChoice("Off", 0, !gFrontSound);

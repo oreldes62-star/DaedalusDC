@@ -77,7 +77,8 @@ PVRRenderer::PVRRenderer():
 	m_dwNumVertices(0),
 	m_pVertexBufferPtr(&m_pVertexBuffer[0]),
 	m_pPTBufferPtr(&m_pPTBuffer[0]),
-	m_bPunch(false)
+	m_bPunch(false),
+	m_bHwFog(false)
 {
     mAmbientColour = tColorF( 1.0f, 1.0f, 1.0f, 1.0f );
 }
@@ -149,11 +150,21 @@ void PVRRenderer::EndScene()
 
 	// Liste mit transparenten Polygonen rendern
     pvr_list_begin(PVR_LIST_TR_POLY);
+#ifdef DC_GFXPROF
+	{ static u64 sNs; static u32 sB, sLast; u64 t0 = timer_ns_gettime64();
 	sq_cpy((void *)PVR_TA_INPUT, (void *)m_pVertexBuffer, m_pVertexBufferPtr - m_pVertexBuffer);
+	sNs += timer_ns_gettime64() - t0; sB += m_pVertexBufferPtr - m_pVertexBuffer;
+	extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount();
+	if( vi - sLast >= 50 ) { dbgio_printf( "SQCPY %lums %luKo\n", (unsigned long)( sNs / 1000000 ), (unsigned long)( sB >> 10 ) ); sNs = 0; sB = 0; sLast = vi; } }
+#else
+	sq_cpy((void *)PVR_TA_INPUT, (void *)m_pVertexBuffer, m_pVertexBufferPtr - m_pVertexBuffer);
+#endif
 	if( gFrontRequest == FRONT_NONE ) Front_Overlay();
     pvr_list_finish();
     
     // Szene abschließen
+    // Couleur du brouillard (une seule par image, comme le RDP dans la pratique)
+    pvr_fog_vertex_color( ( ( m_dwFogColor >> 16 ) & 255 ) / 255.0f, ( ( m_dwFogColor >> 8 ) & 255 ) / 255.0f, ( m_dwFogColor & 255 ) / 255.0f );
     pvr_scene_finish();
 	if( gFrontRequest == FRONT_WAIT_PICTURE ) { gFrontRequest = FRONT_READY; CPU_AddJob( CPU_FRONT ); }
 }
@@ -781,6 +792,11 @@ inline void PVRRenderer::WriteVertex( pvr_vertex_t * d, const N64VERTEX * v, u32
 	{
 		d->argb = v->dcDiffuse;
 		d->oargb = 0;
+	}	if( m_bHwFog )
+	{
+		f32 f = v->pos.z * m_fFogMult + m_fFogOffset;
+		u32 a = v->pos.z > 1.0e8f || f <= 0.0f ? 0 : f >= 255.0f ? 255 : (u32)f;
+		d->oargb = ( d->oargb & 0x00FFFFFF ) | ( a << 24 );
 	}
 }
 
@@ -854,7 +870,15 @@ void PVRRenderer::RecompileHeader()
 	
 	// Shading festlegen
 	cxt.gen.shading = mSmoothShade ? PVR_SHADE_GOURAUD : PVR_SHADE_FLAT;
-	cxt.gen.specular = mUseOffset ? PVR_SPECULAR_ENABLE : PVR_SPECULAR_DISABLE;
+	// Brouillard N64 (blender FOG_SHADE_A) : brouillard PowerVR par sommet, la densite
+	// est l'alpha de la couleur secondaire (oargb), la couleur est globale
+	{
+		extern bool gHwFog;
+		m_bHwFog = gHwFog && m_bFogEnable && gRDPOtherMode.cycle_type < CYCLE_COPY
+		           && ( gRDPOtherMode._u32[0] & 0xcccc0000 ) == BLEND_FOG_ASHADE1;
+	}
+	cxt.gen.fog_type = m_bHwFog ? PVR_FOG_VERTEX : PVR_FOG_DISABLE;
+	cxt.gen.specular = ( mUseOffset || m_bHwFog ) ? PVR_SPECULAR_ENABLE : PVR_SPECULAR_DISABLE;
 	if( mUseTexture )
 	{
 		cxt.txr.env = mCombine == CMB_DECALALPHA ? PVR_TXRENV_DECAL : PVR_TXRENV_MODULATEALPHA;
@@ -1051,7 +1075,7 @@ inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu
     v.pos.y = y * m_fScreenMultY;
     // Profondeur selon l'ordre de dessin : avant toute 3D (fonds), au fond ;
     // apres (interface, textes), devant. Croissante dans chaque cas.
-    v.pos.z = 1.0f;
+    v.pos.z = 1.0e9f;	// rectangle 2D : jamais de brouillard
     v.rhw   = 1.0f;
     v.tu    = tu;
     v.tv    = tv;
@@ -1598,3 +1622,5 @@ void PVRRenderer::FlushTris()
     // Anzahl Vertices zurücksetzen
     m_dwNumVertices = 0;
 }
+// Option du menu : brouillard N64 rendu par le PowerVR (repli : pas de brouillard)
+bool gHwFog = true;

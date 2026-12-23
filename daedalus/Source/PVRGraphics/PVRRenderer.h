@@ -275,6 +275,7 @@ protected:
 
 	bool m_bAlphaTestEnable;
 	bool m_bPunch;			// en-tete courant en liste punch-through
+	bool m_bHwFog;			// en-tete courant avec brouillard PowerVR par sommet
 	bool m_bAlphaBlendEnable;
 	u32 m_dwAlphaBlendSrc;
 	u32 m_dwAlphaBlendDst;
