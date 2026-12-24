@@ -473,6 +473,7 @@ bool Front_SkipFrame()
 		return (count++ % gFrontSkip) != 0;
 	if (gFrontSkip == 1)
 		return false;
+	{ extern bool gKeepFrame; if (gKeepFrame) return false; }	/* image conservee : rien ne doit manquer */
 	if (gFrontSkip == 4)
 	{
 		/* Regulier : rythme fixe (0, 1 sur 2, 2 sur 3), change seulement apres un
@@ -2164,6 +2165,17 @@ int main(int argc, char** argv)
 		gamedata_add_recent(rom_filename);
 		rom_browser.Invalidate();
 		apply_game_settings();
+		{
+			/* Ecrans redessines en partie seulement : image N64 conservee */
+			extern bool gKeepFrame; extern bool Emu_RomNameHas(const char*);
+			gKeepFrame = Emu_RomNameHas("STADIUM");
+#ifdef DC_NOKEEP
+			gKeepFrame = false;
+#endif
+		}
+#ifdef DC_TESTNOFOG
+		{ extern bool gHwFog; gHwFog = false; }
+#endif
 #ifdef DC_TESTSKIP
 		gFrontSkip = DC_TESTSKIP;
 #endif

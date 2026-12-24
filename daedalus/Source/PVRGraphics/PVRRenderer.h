@@ -190,6 +190,10 @@ public:
 	bool				TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVector2 & uv0, const tVector2 & uv1 );
 	bool				TexRectFlip( const tVector2 & xy0, const tVector2 & xy1, const tVector2 & uv0, const tVector2 & uv1 );
 	bool				FillRect( const tVector2 & xy0, const tVector2 & xy1, u32 color );
+	void				StoreRtt( N64VERTEX * v, u32 count, int list );
+	void				RenderRtt();
+	void				KeepFrameCImg( u32 addr );
+	void				RttBind( u32 addr, u32 pitch, u32 fmt, u32 siz, s32 left, s32 top );
 	void				DrawBackground( u32 img, f32 ix, f32 iy, u32 iw, u32 ih, f32 fx, f32 fy, f32 fw, f32 fh, f32 sw, f32 sh );
 
 	// Alpha stuff
@@ -276,7 +280,8 @@ protected:
 
 	bool m_bAlphaTestEnable;
 	bool m_bPunch;			// en-tete courant en liste punch-through
-	bool m_bHwFog;			// en-tete courant avec brouillard PowerVR par sommet
+	bool m_bHwFog;
+	bool m_bRttTex; f32 m_fRttOffU, m_fRttOffV;	// texture = rendu 3D hors ecran (RenderRtt)			// en-tete courant avec brouillard PowerVR par sommet
 	bool m_bAlphaBlendEnable;
 	u32 m_dwAlphaBlendSrc;
 	u32 m_dwAlphaBlendDst;

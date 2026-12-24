@@ -629,6 +629,7 @@ void CRDPStateManager::EnableTexturing( PVRRenderer * p_renderer, u32 psp_idx, u
 	if (pTexture != NULL)
 	{	
 		p_renderer->SetTexture( psp_idx, pTexture, ti.Left, ti.Top, ti.Width, ti.Height);
+		p_renderer->RttBind( ti.Address, ti.Pitch, ti.GetFormat(), ti.GetSize(), ti.Left, ti.Top );
 
 		PVRRenderer::ETextureAddressMode	mode_u;
 		PVRRenderer::ETextureAddressMode	mode_v;
@@ -830,7 +831,10 @@ static void DLParser_GBI2_SpNoop( MicroCodeCommand command );
 static void DLParser_GBI2_LoadUCode( MicroCodeCommand command );
 static void DLParser_S2DEX_BgCopy( MicroCodeCommand command );
 extern bool gRdpOffscreen;
-extern u32 gCIWidth;
+extern u32 gCIWidth, gCIAddress;
+void ApplyViewport();
+extern s16 gVpScale[4], gVpTrans[4];
+static s32 gScRaw[4];
 static bool DLHasOffscreen( u32 pc );
 static void DLParser_GBI2_BranchZ( MicroCodeCommand command );
 
@@ -1954,9 +1958,18 @@ void RDP_MoveMemViewport(u32 address)
 	// we truncated them to 0. This happens a lot, as things
 	// seem to specify the scale as the screen w/2 h/2
 
-	// Coordonnees N64 (pixels du framebuffer) -> ecran DC 640x480
+	for( int k = 0; k < 4; k++ ) { gVpScale[k] = scale[k]; gVpTrans[k] = trans[k]; }
+	ApplyViewport();
+}
+
+// Coordonnees N64 (pixels du framebuffer) -> ecran DC 640x480 ; image hors
+// ecran : pixels de l'image elle-meme (rendu dans une texture, 1:1)
+s16 gVpScale[4], gVpTrans[4];
+void ApplyViewport()
+{
+	const s16 * scale = gVpScale, * trans = gVpTrans;
 	u32 fbw = g_CI.Width; if( fbw < 256 || fbw > 640 ) fbw = 320;
-	f32 m = 640.0f / f32( fbw ) / 4.0f;
+	f32 m = gRdpOffscreen ? 0.25f : 640.0f / f32( fbw ) / 4.0f;
 	tVector3 vec_scale( scale[0] * m, scale[1] * m, scale[2] / 4.0f );
 	tVector3 vec_trans( trans[0] * m, trans[1] * m, trans[2] / 4.0f );
 #ifdef DC_DUMPVI
@@ -4240,8 +4253,9 @@ void DLParser_SetScissor( MicroCodeCommand command )
 	if ( x0 < x1 && y0 < y1 )
 	{
 		u32 fbw = g_CI.Width; if( fbw < 256 || fbw > 640 ) fbw = 320;
-		f32 m = 640.0f / f32( fbw ) / 4.0f;
+		f32 m = gRdpOffscreen ? 0.25f : 640.0f / f32( fbw ) / 4.0f;
 		mpRenderer->SetScissor( x0 * m, y0 * m, x1 * m, y1 * m );
+		gScRaw[0] = x0; gScRaw[1] = y0; gScRaw[2] = x1; gScRaw[3] = y1;
 	}
 }
 
@@ -4526,6 +4540,7 @@ static bool IsOffscreenCI( u32 addr, u32 width, u32 size )
 	return true;
 }
 
+void FbMarkDirtyExt( u32 lo, u32 hi ) { FbMarkDirty( lo, hi ); }
 static void UpdateOffscreen()
 {
 #ifdef DC_NOFBSOFT
@@ -4627,7 +4642,7 @@ static inline u16 FetchTexel( const TextureInfo & ti, s32 s, s32 t )
 	}
 }
 
-u32 gCIWidth = 320;
+u32 gCIWidth = 320, gCIAddress = 0;
 u32 gRawPrim = 0xffffffff, gRawEnv = 0xffffffff, gRawBlend = 0;
 
 // Combineur et melangeur du RDP, en entiers 8 bits (rectangles hors ecran)
@@ -4778,6 +4793,58 @@ struct SoftShader
 	}
 };
 
+//*****************************************************************************
+// Image cachee rendue en 3D (RenderRtt, a la fin de l'image) : pendant l'image
+// suivante, ses effacements et rectangles vont dans une copie, la RDRAM garde
+// le dernier rendu complet, que le jeu affiche (une image de retard, mais pas
+// l'image a moitie faite : fond seul sans le Pokemon).
+//*****************************************************************************
+enum { SHADOW_N = 4, SHADOW_SIZE = 64 * 1024 };
+static u32 sShAddr[ SHADOW_N ], sShFrame[ SHADOW_N ];
+static u8 sShMem[ SHADOW_N ][ SHADOW_SIZE ] __attribute__((aligned(32)));
+static inline u32 ShSize( u32 base ) { u32 n = SHADOW_SIZE; if( base + n > gRamSize ) n = gRamSize - base; return n; }
+static u8 * SoftDst( u32 base )
+{
+	extern u32 gRDPFrame;
+	for( int k = 0; k < SHADOW_N; k++ )
+		if( sShAddr[k] && sShAddr[k] == base )
+		{
+			if( sShFrame[k] != gRDPFrame ) { sShFrame[k] = gRDPFrame; memcpy( sShMem[k], g_pu8RamBase + base, ShSize( base ) ); }
+			return sShMem[k] - base;
+		}
+	return g_pu8RamBase;
+}
+const u8 * RttBgSource( u32 base )
+{
+	extern u32 gRDPFrame;
+	for( int k = 0; k < SHADOW_N; k++ )
+		if( sShAddr[k] == base && sShFrame[k] == gRDPFrame ) return sShMem[k];
+	return g_pu8RamBase + base;
+}
+// Fin d'image : les images rendues en 3D cette fois sont suivies a la prochaine ;
+// une image suivie qui ne l'a pas ete retrouve son contenu en RDRAM.
+void RttFrameEnd( const u32 * addrs, u32 n )
+{
+	extern u32 gRDPFrame;
+	for( int k = 0; k < SHADOW_N; k++ )
+	{
+		if( !sShAddr[k] ) continue;
+		bool still = false;
+		for( u32 i = 0; i < n; i++ ) still |= addrs[i] == sShAddr[k];
+		if( !still )
+		{
+			if( sShFrame[k] == gRDPFrame ) { memcpy( g_pu8RamBase + sShAddr[k], sShMem[k], ShSize( sShAddr[k] ) ); FbMarkDirty( sShAddr[k], sShAddr[k] + ShSize( sShAddr[k] ) ); }
+			sShAddr[k] = 0;
+		}
+	}
+	for( u32 i = 0; i < n; i++ )
+	{
+		bool have = false;
+		for( int k = 0; k < SHADOW_N; k++ ) have |= sShAddr[k] == addrs[i];
+		for( int k = 0; k < SHADOW_N && !have; k++ ) if( !sShAddr[k] ) { sShAddr[k] = addrs[i]; sShFrame[k] = ~0u; have = true; }
+	}
+}
+
 #ifdef DC_SOFTPROF
 static u64 sSoftNs; static u32 sSoftPx, sSoftN, sSoftGen;
 #endif
@@ -4811,6 +4878,7 @@ static void SoftTexRectImpl( const RDP_TexRect & tr )
 	if( s0 < ti.Left ) s0 += ti.Left;
 	if( t0 < ti.Top ) t0 += ti.Top;
 	u32 base = g_CI.Address & 0x7fffff;
+	u8 * mem = SoftDst( base );
 	if( copy )
 	{
 		const bool acmp = gRDPOtherMode.alpha_compare != 0;
@@ -4824,7 +4892,7 @@ static void SoftTexRectImpl( const RDP_TexRect & tr )
 			{
 				u16 p = FetchTexel( ti, s32( s ), t );
 				if( acmp && !( p & 1 ) ) continue;
-				*(u16 *)( g_pu8RamBase + ( ( row + x * 2 ) ^ 2 ) ) = p;
+				*(u16 *)( mem + ( ( row + x * 2 ) ^ 2 ) ) = p;
 			}
 		}
 	}
@@ -4843,7 +4911,7 @@ static void SoftTexRectImpl( const RDP_TexRect & tr )
 			f32 s = s0;
 			for( s32 x = x0; x < x1; x++, s += dsdx )
 			{
-				u16 * d = (u16 *)( g_pu8RamBase + ( ( row + x * 2 ) ^ 2 ) );
+				u16 * d = (u16 *)( mem + ( ( row + x * 2 ) ^ 2 ) );
 				sh.Pixel( d, sh.usesTex ? FetchTexel( ti, s32( s ), t ) : 0 );
 			}
 		}
@@ -4857,12 +4925,13 @@ static void SoftFillRect( u32 x0, u32 y0, u32 x1, u32 y1 )
 	if( x1 >= W ) x1 = W - 1;
 	if( y1 > y0 + 1024 ) y1 = y0 + 1024;
 	u32 base = g_CI.Address & 0x7fffff;
+	u8 * mem = SoftDst( base );
 	for( u32 y = y0; y <= y1; y++ )
 	{
 		u32 row = base + y * W * 2;
 		if( row + W * 2 > gRamSize ) break;
 		for( u32 x = x0; x <= x1; x++ )
-			*(u16 *)( g_pu8RamBase + ( ( row + x * 2 ) ^ 2 ) ) = u16( ( x & 1 ) ? g_dwFillColor : ( g_dwFillColor >> 16 ) );
+			*(u16 *)( mem + ( ( row + x * 2 ) ^ 2 ) ) = u16( ( x & 1 ) ? g_dwFillColor : ( g_dwFillColor >> 16 ) );
 	}
 	FbMarkDirty( base + y0 * W * 2, base + ( y1 + 1 ) * W * 2 );
 }
@@ -5137,7 +5206,19 @@ void DLParser_SetCImg( MicroCodeCommand command )
 	g_CI.Size = size;
 	g_CI.Width = width;
 	gCIWidth = width;
-	UpdateOffscreen();
+	gCIAddress = g_CI.Address;
+	{
+		bool was = gRdpOffscreen;
+		UpdateOffscreen();
+		if( !gRdpOffscreen && g_CI.Address != g_DI.Address ) mpRenderer->KeepFrameCImg( g_CI.Address & 0x7fffff );
+		if( was != gRdpOffscreen )
+		{
+			ApplyViewport();
+			u32 fbw = g_CI.Width; if( fbw < 256 || fbw > 640 ) fbw = 320;
+			f32 m = gRdpOffscreen ? 0.25f : 640.0f / f32( fbw ) / 4.0f;
+			if( gScRaw[2] ) PVRRenderer::Get()->SetScissor( gScRaw[0] * m, gScRaw[1] * m, gScRaw[2] * m, gScRaw[3] * m );
+		}
+	}
 #ifdef DC_CIMGLOG
 	{ static u32 sLast, sN; if( ( g_CI.Address != sLast || g_CI.Size != 2 ) && ( gRdpOffscreen || g_CI.Width != 320 || g_CI.Size != 2 ) && sN++ < 400 ) { sLast = g_CI.Address; dbgio_printf( "CIMG %08lx w %lu siz %lu off %d vi %lu orig %08lx\n", g_CI.Address, g_CI.Width, g_CI.Size, (int)gRdpOffscreen, CPU_GetVerticalInterruptCount(), Memory_VI_GetRegister( VI_ORIGIN_REG ) ); } }
 #endif

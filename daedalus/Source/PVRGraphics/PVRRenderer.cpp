@@ -78,7 +78,8 @@ PVRRenderer::PVRRenderer():
 	m_pVertexBufferPtr(&m_pVertexBuffer[0]),
 	m_pPTBufferPtr(&m_pPTBuffer[0]),
 	m_bPunch(false),
-	m_bHwFog(false)
+	m_bHwFog(false),
+	m_bRttTex(false), m_fRttOffU(0), m_fRttOffV(0)
 {
     mAmbientColour = tColorF( 1.0f, 1.0f, 1.0f, 1.0f );
 }
@@ -109,6 +110,114 @@ template<> bool CSingleton< PVRRenderer >::Create()
 static u32 sRectOrder = 0, sTris3D = 0;
 static bool sPreLayer = false;	// sans Z-buffer, avant toute 3D : derriere, dans l'ordre
 
+
+//*****************************************************************************
+// Image N64 conservee (Pokemon Stadium) : certains ecrans ne redessinent a
+// chaque image que ce qui bouge, le reste reste dans le tampon N64 (deux
+// tampons alternes). Chaque image est rendue dans une texture 640x480 ; quand
+// le jeu redessine dans le meme tampon, cette texture sert de fond. Une petite
+// scene affiche ensuite l'image a l'ecran.
+//*****************************************************************************
+bool gKeepFrame = false;		// regle par jeu (dc_main / Emu)
+static pvr_ptr_t sKeepTex[3] = { NULL, NULL, NULL };
+static u32 sKeepSlotAddr[2] = { 0, 0 };
+static int sKeepSlotTex[2] = { -1, -1 };
+static int sKeepTarget = -1;
+static u32 sKeepFrameAddr = 0;
+static bool sKeepBgPending = false, sKeepActive = false;
+
+static bool KeepAlloc()
+{
+	for( int k = 0; k < 3; k++ )
+		if( !sKeepTex[k] && !( sKeepTex[k] = pvr_mem_malloc( 640 * 480 * 2 ) ) ) return false;
+	return true;
+}
+
+static void KeepQuad( pvr_ptr_t tex, pvr_list_t list )
+{
+	pvr_poly_cxt_t cxt;
+	pvr_poly_hdr_t bh;
+	pvr_poly_cxt_txr( &cxt, list, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED | PVR_TXRFMT_X32_STRIDE, 1024, 512, tex, PVR_FILTER_NONE );
+	cxt.depth.comparison = PVR_DEPTHCMP_ALWAYS;
+	cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
+	cxt.gen.culling = PVR_CULLING_NONE;
+	cxt.txr.env = PVR_TXRENV_REPLACE;
+	pvr_poly_compile( &bh, &cxt );
+	pvr_prim( &bh, sizeof( bh ) );
+	const f32 U1 = 640.0f / 1024.0f, V1 = 480.0f / 512.0f;
+	const f32 X[4] = { 0, 0, 640, 640 }, Y[4] = { 480, 0, 480, 0 }, U[4] = { 0, 0, U1, U1 }, V[4] = { V1, 0, V1, 0 };
+	pvr_vertex_t q;
+	for( int k = 0; k < 4; k++ )
+	{
+		q.flags = k == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+		q.x = X[k]; q.y = Y[k]; q.z = 0.00000001f; q.u = U[k]; q.v = V[k];
+		q.argb = 0xffffffff; q.oargb = 0;
+		pvr_prim( &q, sizeof( q ) );
+	}
+}
+
+static bool KeepLookup( u32 a, pvr_ptr_t & tex, u32 & base )
+{
+	if( !gKeepFrame ) return false;
+	for( int s = 0; s < 2; s++ )
+		if( sKeepSlotAddr[s] && sKeepSlotTex[s] >= 0 && a >= sKeepSlotAddr[s] && a < sKeepSlotAddr[s] + 640 * 480 * 2 )
+		{ tex = sKeepTex[ sKeepSlotTex[s] ]; base = sKeepSlotAddr[s]; return true; }
+	return false;
+}
+
+// Debut de l'image : rendu dans une texture libre
+static bool KeepBegin()
+{
+	sKeepActive = false;
+	if( !gKeepFrame || gFrontRequest != FRONT_NONE || !KeepAlloc() ) return false;
+	int t = -1;
+	for( int k = 0; k < 3 && t < 0; k++ )
+		if( k != sKeepSlotTex[0] && k != sKeepSlotTex[1] ) t = k;
+	if( t < 0 ) return false;
+	sKeepTarget = t;
+	pvr_txr_set_stride( 640 );
+	pvr_scene_begin_rtt( sKeepTex[t], 640, 480, 640 );
+	sKeepActive = true;
+	sKeepBgPending = true;
+	sKeepFrameAddr = 0;
+	return true;
+}
+
+// Le jeu choisit son tampon d'affichage : l'ancien contenu de ce tampon en fond
+void PVRRenderer::KeepFrameCImg( u32 addr )
+{
+	if( !sKeepActive || !sKeepBgPending ) return;
+	sKeepBgPending = false;
+	sKeepFrameAddr = addr;
+	for( int s = 0; s < 2; s++ )
+		if( sKeepSlotAddr[s] == addr && sKeepSlotTex[s] >= 0 )
+			KeepQuad( sKeepTex[ sKeepSlotTex[s] ], PVR_LIST_OP_POLY );
+}
+
+// Fin de l'image : la texture devient le contenu de ce tampon, puis affichage
+static void KeepEnd()
+{
+	if( !sKeepActive ) return;
+	sKeepActive = false;
+	int s = -1;
+	for( int k = 0; k < 2; k++ ) if( sKeepSlotAddr[k] == sKeepFrameAddr ) s = k;
+	static u32 sAge[2] = { 0, 0 }, sClock = 0;
+	if( s < 0 ) s = sAge[0] <= sAge[1] ? 0 : 1;	// le plus ancien
+	sAge[s] = ++sClock;
+	sKeepSlotAddr[s] = sKeepFrameAddr;
+	sKeepSlotTex[s] = sKeepTarget;
+	// Affichage
+	pvr_wait_ready();
+	pvr_scene_begin();
+	pvr_list_begin( PVR_LIST_OP_POLY );
+	KeepQuad( sKeepTex[ sKeepTarget ], PVR_LIST_OP_POLY );
+	pvr_list_finish();
+	pvr_list_begin( PVR_LIST_TR_POLY );
+	Front_Overlay();
+	pvr_list_finish();
+	pvr_scene_finish();
+}
+
 void PVRRenderer::BeginScene()
 {
 	sRectOrder = 0; sTris3D = 0;
@@ -117,7 +226,8 @@ void PVRRenderer::BeginScene()
     pvr_wait_ready();
     gStatWaitUs += u32( timer_us_gettime64() - t0 );
 	// Menu demande : cette image va dans une texture, elle servira de fond
-	if( gFrontRequest == FRONT_WAIT_PICTURE && gFrontPicture )
+	if( KeepBegin() ) {}
+	else if( gFrontRequest == FRONT_WAIT_PICTURE && gFrontPicture )
 	{
 		pvr_scene_begin_rtt( (pvr_ptr_t)gFrontPicture, 640, 480, 1024 );
 		gFrontPictureOk = true;
@@ -135,6 +245,7 @@ void PVRRenderer::BeginScene()
 //*****************************************************************************
 //
 //*****************************************************************************
+static u32 sRttAddr = 0;	// image cachee rendue en 3D cette image (voir RenderRtt)
 void PVRRenderer::EndScene()
 {
     // Liste mit nicht-transparenten Polygonen abschließen
@@ -159,13 +270,15 @@ void PVRRenderer::EndScene()
 #else
 	sq_cpy((void *)PVR_TA_INPUT, (void *)m_pVertexBuffer, m_pVertexBufferPtr - m_pVertexBuffer);
 #endif
-	if( gFrontRequest == FRONT_NONE ) Front_Overlay();
+	if( gFrontRequest == FRONT_NONE && !sKeepActive ) Front_Overlay();
     pvr_list_finish();
     
     // Szene abschließen
     // Couleur du brouillard (une seule par image, comme le RDP dans la pratique)
     pvr_fog_vertex_color( ( ( m_dwFogColor >> 16 ) & 255 ) / 255.0f, ( ( m_dwFogColor >> 8 ) & 255 ) / 255.0f, ( m_dwFogColor & 255 ) / 255.0f );
     pvr_scene_finish();
+    KeepEnd();
+    RenderRtt();
 	if( gFrontRequest == FRONT_WAIT_PICTURE ) { gFrontRequest = FRONT_READY; CPU_AddJob( CPU_FRONT ); }
 }
 
@@ -197,10 +310,12 @@ void PVRRenderer::SetTexture( u32 index,
         return;
         
     //lpsTexture = NULL; - For wireframe
-	if (m_lpsTexture != lpsTexture)
+	if (m_lpsTexture != lpsTexture || m_bRttTex)
 	{
+		m_bRttTex = false;
+		const bool same = m_lpsTexture == lpsTexture;
 		// Dereference the previous texture
-		if ( m_lpsTexture )
+		if ( m_lpsTexture && !same )
 		{
 			m_lpsTexture->Release();
 			m_lpsTexture = NULL;
@@ -210,7 +325,7 @@ void PVRRenderer::SetTexture( u32 index,
 
 		if ( m_lpsTexture )
 		{
-			m_lpsTexture->AddRef();
+			if( !same ) m_lpsTexture->AddRef();
 
 			m_fTileWidth = (float)dwTileWidth;
 			m_fTileHeight = (float)dwTileHeight;
@@ -823,7 +938,10 @@ void PVRRenderer::RecompileHeader()
         list = PVR_LIST_TR_POLY;
 
     // Zwischen Polygonheader mit Textur und Polygonheader ohne Textur unterscheiden
-    if( mUseTexture && m_lpsTexture->GetTexture()->GetData() )
+    extern pvr_ptr_t gRttBindTex; extern u32 gRttBindS, gRttBindT, gRttBindFmt;
+    if( mUseTexture && m_bRttTex && gRttBindTex )
+        pvr_poly_cxt_txr(&cxt, list, gRttBindFmt, gRttBindS, gRttBindT, gRttBindTex, m_dwTexFilter);
+    else if( mUseTexture && m_lpsTexture->GetTexture()->GetData() )
         pvr_poly_cxt_txr(&cxt, list, PVR_TXRFMT_ARGB4444, m_lpsTexture->GetWidth(), m_lpsTexture->GetHeight(), m_lpsTexture->GetTexture()->GetData(), m_dwTexFilter);
     else
 		pvr_poly_cxt_col(&cxt, list);
@@ -909,6 +1027,207 @@ void PVRRenderer::RecompileHeader()
 	sLastCxt = cxt; sLastValid = true;
 }
 
+
+//*****************************************************************************
+// Rendu 3D hors ecran (Pokemon Stadium : Pokemon du choix, portraits) : les
+// triangles destines a une image cachee sont gardes a part, puis rendus par le
+// PowerVR dans une texture apres l'image, par-dessus le contenu actuel de
+// l'image N64 ; le resultat est recopie en RDRAM (RGBA5551) pour que le jeu
+// s'en serve comme texture (une image de decalage).
+//*****************************************************************************
+enum { RTT_OP = 48 * 1024, RTT_PT = 16 * 1024, RTT_TR = 32 * 1024, RTT_DIM = 256, RTT_N = 4 };
+struct RttTarget
+{
+	u32 addr, w, h;
+	u8 * base[3]; u8 * ptr[3];
+};
+static u8 sRttMem[ RTT_N ][ RTT_OP + RTT_PT + RTT_TR ] __attribute__((aligned(32)));
+static const u32 sRttCap[3] = { RTT_OP, RTT_PT, RTT_TR };
+static RttTarget sTgt[ RTT_N ];
+static u32 sTgtN = 0;
+// Rendus termines, utilises comme textures a l'image suivante (RttBind)
+struct RttDone { u32 addr, w, h, S, T; pvr_ptr_t tex[2]; int cur; };
+static RttDone sDone[ RTT_N ];
+
+pvr_ptr_t gRttBindTex = NULL;
+u32 gRttBindS = 0, gRttBindT = 0;
+u32 gRttBindFmt = PVR_TXRFMT_ARGB1555 | PVR_TXRFMT_NONTWIDDLED;
+static bool KeepLookup( u32 a, pvr_ptr_t & tex, u32 & base );
+
+void PVRRenderer::RttBind( u32 addr, u32 pitch, u32 fmt, u32 siz, s32 left, s32 top )
+{
+	m_bRttTex = false;
+	u32 a = addr & 0x7fffff;
+#ifdef DC_FBTEXLOG
+	if( a >= 0x2d0000 && a < 0x400000 ) { static u32 sN; if( sN++ < 60 ) dbgio_printf( "FBTEX %08lx p%lu f%lu s%lu vi %lu keep %d slots %08lx %08lx\n", a, pitch, fmt, siz, CPU_GetVerticalInterruptCount(), (int)gKeepFrame, sKeepSlotAddr[0], sKeepSlotAddr[1] ); }
+#endif
+	if( fmt != 0 || siz != 2 ) return;
+	{
+		// Image N64 conservee (tampon d'affichage lu comme texture : fond d'ecran
+		// assombri de Pokemon Stadium)
+		pvr_ptr_t kt; u32 kb;
+		if( pitch == 1280 && KeepLookup( a, kt, kb ) )
+		{
+			u32 off = a - kb;
+			f32 row = f32( off / pitch ), col = f32( ( off % pitch ) / 2 );
+			m_bRttTex = true;
+			gRttBindTex = kt; gRttBindS = 1024; gRttBindT = 512;
+			gRttBindFmt = PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED | PVR_TXRFMT_X32_STRIDE;
+			m_fRttOffU = f32( left ) + col; m_fRttOffV = f32( top ) + row;
+			m_fTexLeft = -col; m_fTexTop = -row;
+			m_fTexWidth = 1024.0f; m_fTexHeight = 512.0f;
+			m_fTileWidth = m_fTexWidth; m_fTileHeight = m_fTexHeight;
+			m_fInvTexWidth = 1.0f / m_fTexWidth; m_fInvTexHeight = 1.0f / m_fTexHeight;
+			m_fInvTileWidth = m_fInvTexWidth; m_fInvTileHeight = m_fInvTexHeight;
+			return;
+		}
+	}
+	for( u32 n = 0; n < RTT_N; n++ )
+	{
+		const RttDone & d = sDone[n];
+		if( !d.addr || d.cur < 0 || pitch != d.w * 2 || a < d.addr || a >= d.addr + d.w * d.h * 2 ) continue;
+		gRttBindFmt = PVR_TXRFMT_ARGB1555 | PVR_TXRFMT_NONTWIDDLED;
+		u32 off = a - d.addr;
+		f32 row = f32( off / pitch ), col = f32( ( off % pitch ) / 2 );
+		m_bRttTex = true;
+		gRttBindTex = d.tex[ d.cur ]; gRttBindS = d.S; gRttBindT = d.T;
+		m_fRttOffU = f32( left ) + col; m_fRttOffV = f32( top ) + row;
+		m_fTexLeft = -col; m_fTexTop = -row;
+		m_fTexWidth = f32( d.S ); m_fTexHeight = f32( d.T );
+		m_fTileWidth = m_fTexWidth; m_fTileHeight = m_fTexHeight;
+		m_fInvTexWidth = 1.0f / m_fTexWidth; m_fInvTexHeight = 1.0f / m_fTexHeight;
+		m_fInvTileWidth = m_fInvTexWidth; m_fInvTileHeight = m_fInvTexHeight;
+		return;
+	}
+}
+
+void PVRRenderer::StoreRtt( N64VERTEX * v, u32 count, int list )
+{
+	extern u32 gCIWidth, gCIAddress;
+	u32 a = gCIAddress & 0x7fffff, w = gCIWidth;
+	if( w > RTT_DIM ) return;
+	RttTarget * t = NULL;
+	for( u32 n = 0; n < sTgtN; n++ ) if( sTgt[n].addr == a ) t = &sTgt[n];
+	if( !t )
+	{
+		if( sTgtN >= RTT_N ) return;
+		t = &sTgt[ sTgtN ];
+		u8 * m = sRttMem[ sTgtN++ ];
+		t->addr = a; t->w = w; t->h = 0;
+		t->base[0] = m; t->base[1] = m + RTT_OP; t->base[2] = m + RTT_OP + RTT_PT;
+		for( int l = 0; l < 3; l++ ) t->ptr[l] = t->base[l];
+	}
+	sRttAddr = a;
+	u32 h = u32( m_fScY1 + 0.5f );
+	if( h > RTT_DIM ) h = RTT_DIM;
+	if( h > t->h ) t->h = h;
+	u8 *& ptr = t->ptr[list];
+	if( u32( ptr - t->base[list] ) + sizeof( pvr_poly_hdr_t ) + count * sizeof( pvr_vertex_t ) >= sRttCap[list] ) return;
+	*(pvr_poly_hdr_t *)ptr = hdr;
+	pvr_vertex_t * vert = (pvr_vertex_t *)( ptr + sizeof( pvr_poly_hdr_t ) );
+	for( u32 i = 0; i + 2 < count; i += 3, v += 3 )
+	{
+		WriteVertex( vert++, v, PVR_CMD_VERTEX );
+		WriteVertex( vert++, v + 1, PVR_CMD_VERTEX );
+		WriteVertex( vert++, v + 2, PVR_CMD_VERTEX_EOL );
+	}
+	ptr = (u8 *)vert;
+}
+
+static void RenderOneRtt( RttTarget & t )
+{
+	u32 addr = t.addr, w = t.w, h = t.h;
+	bool any = false;
+	for( int l = 0; l < 3; l++ ) any |= t.ptr[l] != t.base[l];
+	if( !any || !w || !h || ( w & 1 ) || addr + w * h * 2 > gRamSize ) return;
+	// Emplacement du rendu termine pour cette image cachee
+	RttDone * d = NULL;
+	for( u32 n = 0; n < RTT_N && !d; n++ ) if( sDone[n].addr == addr ) d = &sDone[n];
+	for( u32 n = 0; n < RTT_N && !d; n++ ) if( !sDone[n].addr ) d = &sDone[n];
+	if( !d ) { static u32 sRr; d = &sDone[ sRr++ % RTT_N ]; }
+	u32 S = 8, T = 8;
+	while( S < w ) S <<= 1;
+	while( T < h ) T <<= 1;
+	if( d->addr != addr || d->S * d->T < S * T )
+	{
+		for( int k = 0; k < 2; k++ ) { if( d->tex[k] ) pvr_mem_free( d->tex[k] ); d->tex[k] = pvr_mem_malloc( S * T * 2 ); }
+		d->cur = -1;
+	}
+	if( !d->tex[0] || !d->tex[1] ) { d->addr = 0; return; }
+	d->addr = addr; d->w = w; d->h = h; d->S = S; d->T = T;
+	const int nx = d->cur < 0 ? 0 : d->cur ^ 1;
+	pvr_ptr_t dst = d->tex[ nx ];
+	static pvr_ptr_t sSrc = NULL;
+	if( !sSrc ) sSrc = pvr_mem_malloc( RTT_DIM * RTT_DIM * 2 );
+	if( !sSrc ) return;
+	pvr_wait_ready();
+	// Contenu actuel de l'image N64 (fonds dessines par le SH4) -> texture source
+	{
+		extern const u8 * RttBgSource( u32 base );
+		const u8 * src = RttBgSource( addr );
+		u16 * dd = (u16 *)sSrc;
+		for( u32 y = 0; y < h; y++, dd += RTT_DIM )
+		{
+			const u8 * s = src + y * w * 2;
+			for( u32 x = 0; x < w; x += 2 )
+			{
+				u32 p = *(const u32 *)( s + x * 2 );
+				*(u32 *)( dd + x ) = ( ( p >> 17 ) & 0x7fff ) | ( ( p >> 16 ) & 1 ? 0x8000 : 0 )
+				                   | ( ( ( p & 0xffff ) >> 1 ) << 16 ) | ( ( p & 1 ) ? 0x80000000 : 0 );
+			}
+		}
+	}
+	pvr_scene_begin_rtt( dst, w, h, S );
+	const u32 oldCfg = PVR_GET( PVR_FB_CFG_2 );
+	PVR_SET( PVR_FB_CFG_2, ( oldCfg & ~0x00ff0007 ) | 3 | ( 0x80 << 16 ) );	// sortie ARGB1555
+	pvr_list_begin( PVR_LIST_OP_POLY );
+	{
+		pvr_poly_cxt_t cxt;
+		pvr_poly_hdr_t bh;
+		pvr_poly_cxt_txr( &cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_ARGB1555 | PVR_TXRFMT_NONTWIDDLED, RTT_DIM, RTT_DIM, sSrc, PVR_FILTER_NONE );
+		cxt.depth.comparison = PVR_DEPTHCMP_ALWAYS;
+		cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
+		cxt.gen.culling = PVR_CULLING_NONE;
+		cxt.txr.env = PVR_TXRENV_REPLACE;
+		pvr_poly_compile( &bh, &cxt );
+		pvr_prim( &bh, sizeof( bh ) );
+		const f32 X1 = f32( w ), Y1 = f32( h ), U1 = X1 / RTT_DIM, V1 = Y1 / RTT_DIM;
+		const f32 X[4] = { 0, 0, X1, X1 }, Y[4] = { Y1, 0, Y1, 0 }, U[4] = { 0, 0, U1, U1 }, V[4] = { V1, 0, V1, 0 };
+		pvr_vertex_t q;
+		for( int k = 0; k < 4; k++ )
+		{
+			q.flags = k == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+			q.x = X[k]; q.y = Y[k]; q.z = 0.0000001f; q.u = U[k]; q.v = V[k];
+			q.argb = 0xffffffff; q.oargb = 0;
+			pvr_prim( &q, sizeof( q ) );
+		}
+	}
+	if( t.ptr[0] != t.base[0] ) sq_cpy( (void *)PVR_TA_INPUT, t.base[0], t.ptr[0] - t.base[0] );
+	pvr_list_finish();
+	if( t.ptr[1] != t.base[1] ) { pvr_list_begin( PVR_LIST_PT_POLY ); sq_cpy( (void *)PVR_TA_INPUT, t.base[1], t.ptr[1] - t.base[1] ); pvr_list_finish(); }
+	pvr_list_begin( PVR_LIST_TR_POLY );
+	if( t.ptr[2] != t.base[2] ) sq_cpy( (void *)PVR_TA_INPUT, t.base[2], t.ptr[2] - t.base[2] );
+	pvr_list_finish();
+	pvr_scene_finish();
+	pvr_wait_ready();
+	PVR_SET( PVR_FB_CFG_2, oldCfg );
+	d->cur = nx;
+}
+
+void PVRRenderer::RenderRtt()
+{
+	extern void RttFrameEnd( const u32 * addrs, u32 n );
+	u32 addrs[ RTT_N ], n = 0;
+	for( u32 k = 0; k < sTgtN; k++ )
+	{
+		RenderOneRtt( sTgt[k] );
+		addrs[ n++ ] = sTgt[k].addr;
+	}
+	sTgtN = 0;
+	sRttAddr = 0;
+	RttFrameEnd( addrs, n );
+}
+
 //*****************************************************************************
 // Fond pre-calcule RGBA16 (S2DEX BgCopy) : copie dans une texture 512x256 non
 // twiddlee, reconvertie seulement si l'image change (echantillons), dessinee en
@@ -973,6 +1292,7 @@ bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVe
 	tVector2 screen1;
 	tVector2 tex_uv0( uv0 );
 	tVector2 tex_uv1( uv1 );
+	if( m_bRttTex ) { tex_uv0.x += m_fRttOffU; tex_uv1.x += m_fRttOffU; tex_uv0.y += m_fRttOffV; tex_uv1.y += m_fRttOffV; }
 
 	// Scale to Actual texture coords
 	// The two cases are to handle the oversized textures hack on voodoos
@@ -1046,6 +1366,7 @@ bool PVRRenderer::TexRectFlip( const tVector2 & xy0, const tVector2 & xy1, const
 	tVector2 screen1;
 	tVector2 tex_uv0( uv0 );
 	tVector2 tex_uv1( uv1 );
+	if( m_bRttTex ) { tex_uv0.x += m_fRttOffU; tex_uv1.x += m_fRttOffU; tex_uv0.y += m_fRttOffV; tex_uv1.y += m_fRttOffV; }
 	
 	float width_scale = (m_fTileWidth > m_fTexWidth) ? m_fInvTileWidth : m_fInvTexWidth;
 	float height_scale = (m_fTileHeight > m_fTexHeight) ? m_fInvTileHeight : m_fInvTexHeight;
@@ -1149,7 +1470,7 @@ inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu
     // Profondeur selon l'ordre de dessin : avant toute 3D (fonds), au fond ;
     // apres (interface, textes), devant. Croissante dans chaque cas.
     v.pos.z = 1.0e9f;	// rectangle 2D : jamais de brouillard
-    v.rhw   = 1.0f;
+    v.rhw   = 64.0f;	// interface 2D : devant les effets 3D translucides proches de la camera (tri de la liste TR)
     v.tu    = tu;
     v.tv    = tv;
     v.dcDiffuse = color;
@@ -1598,14 +1919,16 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 	GfxProfScope _gps( 2 );
 #endif
 
-    { extern bool gRdpOffscreen; if( gRdpOffscreen ) return; }	// rendu dans une texture : pas a l'ecran
+    extern bool gRdpOffscreen;
+    const bool rtt = gRdpOffscreen;	// rendu dans une texture : gardes a part, voir RenderRtt
     count = ScissorTris( v, count );
+    const u32 keep3D = sTris3D;
     // Sans Z-buffer, la N64 dessine dans l'ordre d'envoi. Le PowerVR trie par
     // profondeur : on donne a ces triangles une profondeur qui suit l'ordre,
     // au fond tant qu'aucune 3D avec Z-buffer n'est passee (fonds), devant
     // apres (interface). Chaque triangle est mis a l'echelle d'un seul facteur :
     // les rapports de 1/w, donc la perspective des textures, sont gardes.
-    sPreLayer = count && !m_bZBuffer && !sTris3D;
+    sPreLayer = !rtt && count && !m_bZBuffer && !sTris3D;
     if( sPreLayer )
     {
         sRectOrder++;
@@ -1616,8 +1939,9 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 #endif
         for( u32 i = 0; i < count; i++ ) v[i].rhw = layer;	// couche plate : l'ordre prime
     }
-    else if( count && gRDPOtherMode.z_upd )
+    else if( count && gRDPOtherMode.z_upd && !rtt )
         sTris3D = 1;
+    (void)keep3D;
     // Early out - Falls alle Vertices geclippt wurden, dann bereits hier abbrechen
     if (count == 0)
         return;
@@ -1650,6 +1974,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
 		dbgio_printf( "TRI PT [%s] n=%lu (%d,%d) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", gCurTexDesc, count, (int)v->pos.x, (int)v->pos.y, (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
 #endif
+        if( rtt ) return StoreRtt( v, count, 1 );
         return StoreTris( v, count, true );
     }
     if(m_bAlphaBlendEnable || m_bAlphaTestEnable)
@@ -1659,6 +1984,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
 		dbgio_printf( "TRI TR [%s] n=%lu cmb=%d tex=%d z=%d b=%d t=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", mUseTexture ? gCurTexDesc : "-", count, mCombine, mUseTexture, m_bZBuffer, m_bAlphaBlendEnable, m_bAlphaTestEnable, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
 #endif
+        if( rtt ) return StoreRtt( v, count, 2 );
         return StoreTris(v, count);
 	}
         
@@ -1667,6 +1993,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
 	{ u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
 		dbgio_printf( "TRI OP [%s] n=%lu cmb=%d tex=%d z=%d cyc=%d (%d,%d,%d/1000) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx cull=%d%d\n", mUseTexture ? gCurTexDesc : "-", count, mCombine, mUseTexture, m_bZBuffer, (int)gRDPOtherMode.cycle_type, (int)v->pos.x, (int)v->pos.y, (int)( v->rhw * 1000 ), (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1, m_bCullFront, m_bCullBack ); }
 #endif
+    if( rtt ) return StoreRtt( v, count, 0 );
     // Polygon-Header festlegen
     pvr_prim( &hdr, sizeof(hdr) );
 

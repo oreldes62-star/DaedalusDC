@@ -7,6 +7,7 @@
 #include <kos/dbgio.h>
 #include <arch/timer.h>
 #include <zlib.h>
+#include <string.h>
 
 #include "Core/FrontDC.h"
 #include "Core/Memory.h"
@@ -54,6 +55,16 @@ void Emu_Service()                 { CPU_AddJob( CPU_FRONT ); }
 void Emu_Reset()                   { ROM_ReBoot(); }
 
 // Cle des sauvegardes et reglages : les deux sommes de controle de la cartouche
+// Nom interne de la ROM (20 caracteres, dans un sens ou l'autre selon l'ordre des octets)
+bool Emu_RomNameHas( const char * what )
+{
+	char a[21], b[21];
+	const char * n = (const char *)g_ROM.rh.Name;
+	for( int i = 0; i < 20; i++ ) { a[i] = n[i]; b[i] = n[i ^ 3]; }
+	a[20] = b[20] = 0;
+	return strstr( a, what ) || strstr( b, what );
+}
+
 unsigned Emu_RomKey()
 {
 	unsigned k[ 3 ] = { g_ROM.rh.CRC1, g_ROM.rh.CRC2, g_ROM.rh.CountryID };
