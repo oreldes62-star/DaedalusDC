@@ -112,6 +112,7 @@ void ShowSplash(const char* filename, uint16 duration, uint16 fade_duration, voi
 
 extern bool gAudioEco;
 extern bool gFrontBigSnd;
+extern bool gJitSafe;
 struct SDaedalusSettings
 {
 	uint16 version;
@@ -121,7 +122,8 @@ struct SDaedalusSettings
 	uint8 buttons[PAD_BUTTONS];
 	uint8 nofog;		/* 0 = brouillard PowerVR (defaut, compatible anciennes sauvegardes) */
 	uint8 bigsnd;		/* 1 = grande reserve de son */
-	uint8 pad[13];
+	uint8 jitsafe;		/* 1 = vidage complet du JIT au vidage du cache d'instructions (ancien comportement) */
+	uint8 pad[12];
 };
 
 /* ---------------------------------------------------------------------
@@ -280,7 +282,7 @@ void SaveSettings()
 	s.version = SETTINGS_VERSION;
 	strcpy(s.theme_dir, theme_dir);
 	s.filter = g.filter; s.skip = g.skip; s.layout = g.layout;
-	s.sound = !gFrontSound ? 0 : gAudioEco ? 2 : 1; s.bigsnd = gFrontBigSnd; s.dynarec = gFrontDynarec; s.mempak = gFrontMempak;
+	s.sound = !gFrontSound ? 0 : gAudioEco ? 2 : 1; s.bigsnd = gFrontBigSnd; s.jitsafe = gJitSafe; s.dynarec = gFrontDynarec; s.mempak = gFrontMempak;
 	s.auto_save = auto_save; s.show_fps = show_fps; s.menu_music = menu_music;
 	s.scanlines = scanlines_level;
 	{ extern bool gHwFog; s.nofog = !gHwFog; }
@@ -313,7 +315,7 @@ void LoadSettings()
 	GameSettings g;
 	g.filter = s.filter; g.skip = s.skip; g.layout = s.layout;
 	use_game_settings(&g);
-	gFrontSound = s.sound != 0; gAudioEco = s.sound == 2; gFrontBigSnd = s.bigsnd == 1; gFrontDynarec = s.dynarec; gFrontMempak = s.mempak;
+	gFrontSound = s.sound != 0; gAudioEco = s.sound == 2; gFrontBigSnd = s.bigsnd == 1; gJitSafe = s.jitsafe == 1; gFrontDynarec = s.dynarec; gFrontMempak = s.mempak;
 	auto_save = s.auto_save; show_fps = s.show_fps; menu_music = s.menu_music;
 	scanlines_level = s.scanlines <= 3 ? s.scanlines : 0;
 	{ extern bool gHwFog; gHwFog = !s.nofog; }
@@ -1657,6 +1659,7 @@ void OnChangeAutoSave(DCMenu* m, DCMenuItem* i, int v) { auto_save = v != 0; }
 extern bool gAudioEco;
 void OnChangeSound(DCMenu* m, DCMenuItem* i, int v) { gFrontSound = v != 0; gAudioEco = v == 2; }
 void OnChangeSndBuf(DCMenu* m, DCMenuItem* i, int v) { gFrontBigSnd = v != 0; }
+void OnChangeJitSafe(DCMenu* m, DCMenuItem* i, int v) { gJitSafe = v != 0; }
 void OnChangeCpu(DCMenu* m, DCMenuItem* i, int v) { gFrontDynarec = v != 0; }
 void OnChangeMempak(DCMenu* m, DCMenuItem* i, int v) { gFrontMempak = v != 0; }
 extern bool gHwFog;
@@ -1717,6 +1720,9 @@ void OnOptions(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
 	it = options_menu.AddItem("CPU", OnChangeCpu);
 	it->AddChoice("Recompiler", 1, gFrontDynarec);
 	it->AddChoice("Interpreter", 0, !gFrontDynarec);
+	it = options_menu.AddItem("Scene Change", OnChangeJitSafe);
+	it->AddChoice("Fast", 0, !gJitSafe);
+	it->AddChoice("Safe (old)", 1, gJitSafe);
 	options_menu.Run();
 }
 

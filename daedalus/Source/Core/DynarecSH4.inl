@@ -38,7 +38,12 @@ static void MarkCode( u32 a, u32 b )				// [a, b[ adresses N64
 		if( hi > sPageHi[p] ) sPageHi[p] = hi;
 	}
 }
-static SEntry	sAll[ 16384 ];		// tous les blocs : sTable n'en est que le cache direct
+static SEntry	sAll[ 16384 ];
+// Fin et empreinte du code MIPS de chaque bloc (verification apres un vidage du cache d'instructions)
+struct SExt { u32 end; u32 sum; };
+static SExt	sAllExt[ 16384 ];
+static u32	sLastEnd = 0, sLastSum = 0;
+static inline u32 CodeSum( u32 a, u32 b ) { u32 h = 0x9e3779b9; for( u32 p = a & 0x7ffffc; p < ( b & 0x7ffffc ) && p < 0x800000; p += 4 ) h = ( ( h << 5 ) | ( h >> 27 ) ) ^ g_pu32RamBase[ p >> 2 ]; return h; }		// tous les blocs : sTable n'en est que le cache direct
 static u32		sNAll = 0;
 static bool		sAny = false;
 static u32 *	sLastLink = NULL;
@@ -779,6 +784,7 @@ static int Branch( u32 op, u32 ds, u32 pc, int n )
 }
 
 //--- mise en place ----------------------------------------------------------------------
+static u32 sWhyReset[3];
 static void Reset()
 {
 	memset( sTable, 0, sizeof( sTable ) );
@@ -842,7 +848,7 @@ static bool Init()
 
 static u32 Compile( const u32 pc0, const u32 * ip )
 {
-	if( (u8 *)sP > sBuf + JIT_BYTES - 16384 || sNAll > 12000 ) Reset();
+	if( (u8 *)sP > sBuf + JIT_BYTES - 16384 || sNAll > 12000 ) { if( sNAll > 12000 ) sWhyReset[0]++; else sWhyReset[1]++; Reset(); }
 	SEntry & e = sTable[ ( pc0 >> 2 ) & ( JIT_HASH - 1 ) ];
 	e.pc = pc0;
 	sPage[ ( pc0 >> 12 ) & 1023 ] = 1;
@@ -943,6 +949,7 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 #endif
 	e.code = (u32)start;
 	MarkCode( pc0, pc + 8 );
+	sLastEnd = pc + 8; sLastSum = CodeSum( pc0, pc + 8 );
 	sAny = true; sBlocks++;
 	return e.code;
 }
@@ -961,6 +968,7 @@ static inline u32 Find( u32 pc, const u32 * ip )
 	h = ( ( pc >> 2 ) ^ ( pc >> 13 ) ) & 16383;		// Compile() a pu vider la table
 	while( sAll[h].pc ) h = ( h + 1 ) & 16383;
 	sAll[h].pc = pc; sAll[h].code = code; sNAll++;
+	sAllExt[h].end = code > 1 ? sLastEnd : 0; sAllExt[h].sum = sLastSum;
 	return code;
 }
 // Invalidation fine : les blocs qui commencent dans [s0 - 256, s1[ (un bloc fait au plus
@@ -986,7 +994,36 @@ static void DropBlocks( u32 s0, u32 s1 )
 		if( sTable[k].pc > 3 && p >= a0 && p < s1 ) { sTable[k].pc = 1; sTable[k].code = 1; }
 	}
 }
+// Vidage complet du cache d'instructions par le jeu (osInvalICache sur une grande zone,
+// a chaque chargement de scene de Zelda) : au lieu de tout retraduire, on ne retire que
+// les blocs dont le code MIPS a change (le code charge par DMA est deja retire a la copie)
+u32 sVerified, sVerifyDrops;
+static void VerifyAll()
+{
+	for( int k = 0; k < 16384; k++ )
+	{
+		const u32 pc = sAll[k].pc, code = sAll[k].code;
+		if( pc <= 3 || code <= 1 || !sAllExt[k].end ) continue;
+		sVerified++;
+		const bool direct = ( pc >> 30 ) == 2;	// KSEG0/KSEG1 : adresse physique connue
+		if( direct && CodeSum( pc, sAllExt[k].end ) == sAllExt[k].sum ) continue;
+		*(volatile u16 *)code = 0x0008; icache_flush_range( code & ~31u, 32 ); sDropped++; sVerifyDrops++;
+		sAll[k].pc = 3;
+		SEntry & e = sTable[ ( pc >> 2 ) & ( JIT_HASH - 1 ) ];
+		if( e.pc == pc ) { e.pc = 1; e.code = 1; }
+	}
+}
 } // namespace SH4
+
+bool gJitSafe = false;		// option du menu : ancien comportement (vidage complet)
+void Dynarec_VerifyAll()
+{
+	if( !SH4::sAny ) return;
+#ifndef DC_ICFULL
+	if( !gJitSafe ) { SH4::VerifyAll(); return; }
+#endif
+	SH4::sWhyReset[2]++; SH4::Reset();
+}
 
 // Du code N64 a peut-etre change (instruction CACHE, DMA) : on repart a zero si la page contient un bloc
 void Dynarec_InvalidateRange( u32 address, u32 length )
@@ -1011,13 +1048,14 @@ void Dynarec_InvalidateRange( u32 address, u32 length )
 #endif
 	}
 }
-void Dynarec_InvalidateAll()	{ if( SH4::sAny ) SH4::Reset(); }
+void Dynarec_InvalidateAll()	{ if( SH4::sAny ) { SH4::sWhyReset[2]++; SH4::Reset(); } }
 
 u32 gJitUs = 0, gJitOps = 0;
 void Dynarec_Stats()
 {
 	dbgio_printf( "[JIT] temps=%lums ops=%luk\n", gJitUs / 100000, gJitOps / 1000 / COUNTER_INCREMENT_PER_OP ); gJitUs = gJitOps = 0;
 	dbgio_printf( "[JIT] ratees: interp=%lu present=%lu absent=%lu etendus=%lu retires=%lu\n", SH4::sMissKind[0], SH4::sMissKind[1], SH4::sMissKind[2], SH4::sNExt, SH4::sDropped ); SH4::sDropped = 0; memset( SH4::sMissKind, 0, sizeof( SH4::sMissKind ) );
+	dbgio_printf( "[JIT] verif=%lu retires=%lu reset: nb=%lu plein=%lu tout=%lu\n", SH4::sVerified, SH4::sVerifyDrops, SH4::sWhyReset[0], SH4::sWhyReset[1], SH4::sWhyReset[2] ); memset( SH4::sWhyReset, 0, sizeof( SH4::sWhyReset ) ); SH4::sVerified = SH4::sVerifyDrops = 0;
 	dbgio_printf( "[JIT] blocs=%lu vidages=%lu interp=%lu liens=%lu ratees=%lu octets=%lu\n", SH4::sBlocks, SH4::sFlushes, SH4::sInterp, SH4::sLinks, SH4::sMiss, (u32)( (u8 *)SH4::sP - SH4::sBuf ) );
 	for( int k = 0; k < 6; k++ )
 	{

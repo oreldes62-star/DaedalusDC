@@ -1341,7 +1341,7 @@ void R4300_CALL_TYPE R4300_CACHE( R4300_CALL_SIGNATURE )
 		u32 a = (u32)( gGPR[op_code.base]._s32[0] + (s32)(s16)op_code.immediate );
 		if( ( op_code.rt & 3 ) == 0 )
 		{
-			if( ( op_code.rt >> 2 ) == 0 ) { if( ( a & 0x3FFF ) == 0 ) Dynarec_InvalidateAll(); }
+			if( ( op_code.rt >> 2 ) == 0 ) { if( ( a & 0x3FFF ) == 0 ) { extern void Dynarec_VerifyAll(); Dynarec_VerifyAll(); } }
 			else Dynarec_InvalidateRange( a, 32 );
 		}
 	}
