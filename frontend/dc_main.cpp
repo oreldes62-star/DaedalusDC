@@ -315,7 +315,7 @@ void LoadSettings()
 	GameSettings g;
 	g.filter = s.filter; g.skip = s.skip; g.layout = s.layout;
 	use_game_settings(&g);
-	gFrontSound = s.sound != 0; gAudioEco = s.sound == 2; gFrontBigSnd = s.bigsnd == 1; gJitSafe = s.jitsafe == 1; gFrontDynarec = s.dynarec; gFrontMempak = s.mempak;
+	gFrontSound = s.sound != 0; gAudioEco = s.sound == 2; gFrontBigSnd = s.bigsnd == 1; gJitSafe = false; gFrontDynarec = s.dynarec; gFrontMempak = s.mempak;
 	auto_save = s.auto_save; show_fps = s.show_fps; menu_music = s.menu_music;
 	scanlines_level = s.scanlines <= 3 ? s.scanlines : 0;
 	{ extern bool gHwFog; gHwFog = !s.nofog; }
@@ -1720,9 +1720,6 @@ void OnOptions(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
 	it = options_menu.AddItem("CPU", OnChangeCpu);
 	it->AddChoice("Recompiler", 1, gFrontDynarec);
 	it->AddChoice("Interpreter", 0, !gFrontDynarec);
-	it = options_menu.AddItem("Scene Change", OnChangeJitSafe);
-	it->AddChoice("Fast", 0, !gJitSafe);
-	it->AddChoice("Safe (old)", 1, gJitSafe);
 	options_menu.Run();
 }
 

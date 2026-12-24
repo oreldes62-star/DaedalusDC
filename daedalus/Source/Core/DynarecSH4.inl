@@ -14,7 +14,7 @@
 
 namespace SH4
 {
-enum { JIT_BYTES = 1536 * 1024, JIT_HASH = 16384, JIT_MAXOPS = 40 };
+enum { JIT_BYTES = 2560 * 1024, JIT_HASH = 16384, JIT_MAXOPS = 40 };
 enum EKind { K_INTERP = 0, K_EVENT = 1, K_LINK = 2, K_MISS = 3 };
 enum EHi { HI_MEM = 0, HI_SIGN = 1, HI_ZERO = 2, HI_OK = 3 };	// OK : deja ecrit et extension de signe connue
 
@@ -785,6 +785,49 @@ static int Branch( u32 op, u32 ds, u32 pc, int n )
 
 //--- mise en place ----------------------------------------------------------------------
 static u32 sWhyReset[3];
+enum { JIT_SEGS = 4 };
+static u32	sSegBytes = 0, sCurSeg = 0, sSegEvict = 0;
+static inline u16 * SegStart( u32 k ) { return (u16 *)( (u8 *)sStart + k * sSegBytes ); }
+static void RebuildAll( u8 * scratch )	// recopie sAll sans les pierres tombales (scratch : 256 Ko libres)
+{
+	SEntry * sTmp = (SEntry *)scratch; SExt * sTmpX = (SExt *)( scratch + 16384 * sizeof( SEntry ) );
+	u32 n = 0;
+	for( int k = 0; k < 16384; k++ ) if( sAll[k].pc > 3 ) { sTmp[n] = sAll[k]; sTmpX[n] = sAllExt[k]; n++; }
+	memset( sAll, 0, sizeof( sAll ) );
+	for( u32 i = 0; i < n; i++ )
+	{
+		const u32 pc = sTmp[i].pc;
+		u32 h = ( ( pc >> 2 ) ^ ( pc >> 13 ) ) & 16383;
+		while( sAll[h].pc ) h = ( h + 1 ) & 16383;
+		sAll[h] = sTmp[i]; sAllExt[h] = sTmpX[i];
+	}
+	sNAll = n;
+}
+static void NextSeg()
+{
+	sCurSeg = ( sCurSeg + 1 ) % JIT_SEGS;
+	const u32 lo = (u32)SegStart( sCurSeg ), hi = lo + sSegBytes;
+	// 1. blocs du segment retires des tables
+	for( int k = 0; k < 16384; k++ )
+		if( sAll[k].pc > 3 && sAll[k].code >= lo && sAll[k].code < hi ) sAll[k].pc = 3;
+	for( int k = 0; k < JIT_HASH; k++ )
+		if( sTable[k].pc > 3 && sTable[k].code >= lo && sTable[k].code < hi ) { sTable[k].pc = 1; sTable[k].code = 1; }
+	// 2. sauts lies vers ce segment depuis les autres : la sortie repasse par la boucle C
+	//    (talon ExitLink : mova ; mov.l @r0,r1 ; mov.l @(4,r0),r4 ; jmp @r1 ; add #-n,r13 ; nop ; cible ; pc)
+	const u32 link = sExit[ K_LINK ];
+	for( u32 * w = (u32 *)sStart, * e = (u32 *)( (u8 *)sStart + JIT_SEGS * sSegBytes ) - 4; w < e; w++ )
+	{
+		if( w[0] != 0x6102C702u || w[1] != 0x412B5401u ) continue;
+		if( ( w[2] >> 16 ) != 0x0009 || ( w[2] & 0xFF00 ) != 0x7D00 ) continue;
+		const u32 t = w[3];
+		if( t >= lo && t < hi ) w[3] = link;
+		w += 4;
+	}
+	RebuildAll( (u8 *)lo );
+	sP = (u16 *)lo; sNLit = 0; sNStub = 0; sLastLink = NULL;
+	sFlushes++;			// la boucle C ne doit pas lier un talon peut-etre efface
+	sSegEvict++;
+}
 static void Reset()
 {
 	memset( sTable, 0, sizeof( sTable ) );
@@ -792,7 +835,7 @@ static void Reset()
 	memset( sPage, 0, sizeof( sPage ) );
 	memset( sPageLo, 0xFF, sizeof( sPageLo ) ); memset( sPageHi, 0, sizeof( sPageHi ) );
 	memset( sAll, 0, sizeof( sAll ) ); sNAll = 0;
-	sP = sStart; sNLit = 0; sNStub = 0; sAny = false; sLastLink = NULL;
+	sP = sStart; sNLit = 0; sNStub = 0; sAny = false; sLastLink = NULL; sCurSeg = 0;
 	sFlushes++;
 }
 static bool Init()
@@ -841,6 +884,7 @@ static bool Init()
 	if( (u32)sP & 2 ) NOP();
 	while( (u32)sP & 31 ) NOP();
 	sStart = sP;
+	sSegBytes = ( ( sBuf + JIT_BYTES - (u8 *)sStart ) / JIT_SEGS ) & ~31u;	// > 256 Ko (RebuildAll)
 	icache_flush_range( (u32)sBuf, (u8 *)sP - sBuf );
 	Reset();
 	return true;
@@ -848,7 +892,13 @@ static bool Init()
 
 static u32 Compile( const u32 pc0, const u32 * ip )
 {
+#ifdef DC_JITFULLRESET
 	if( (u8 *)sP > sBuf + JIT_BYTES - 16384 || sNAll > 12000 ) { if( sNAll > 12000 ) sWhyReset[0]++; else sWhyReset[1]++; Reset(); }
+#else
+	// Tampon en anneau de JIT_SEGS segments : quand le segment courant est plein, on libere
+	// seulement le plus ancien (le code de la scene en cours reste traduit)
+	if( (u8 *)sP > (u8 *)SegStart( sCurSeg ) + sSegBytes - 16384 || sNAll > 12000 ) { if( sNAll > 12000 ) sWhyReset[0]++; else sWhyReset[1]++; NextSeg(); }
+#endif
 	SEntry & e = sTable[ ( pc0 >> 2 ) & ( JIT_HASH - 1 ) ];
 	e.pc = pc0;
 	sPage[ ( pc0 >> 12 ) & 1023 ] = 1;
@@ -1055,7 +1105,7 @@ void Dynarec_Stats()
 {
 	dbgio_printf( "[JIT] temps=%lums ops=%luk\n", gJitUs / 100000, gJitOps / 1000 / COUNTER_INCREMENT_PER_OP ); gJitUs = gJitOps = 0;
 	dbgio_printf( "[JIT] ratees: interp=%lu present=%lu absent=%lu etendus=%lu retires=%lu\n", SH4::sMissKind[0], SH4::sMissKind[1], SH4::sMissKind[2], SH4::sNExt, SH4::sDropped ); SH4::sDropped = 0; memset( SH4::sMissKind, 0, sizeof( SH4::sMissKind ) );
-	dbgio_printf( "[JIT] verif=%lu retires=%lu reset: nb=%lu plein=%lu tout=%lu\n", SH4::sVerified, SH4::sVerifyDrops, SH4::sWhyReset[0], SH4::sWhyReset[1], SH4::sWhyReset[2] ); memset( SH4::sWhyReset, 0, sizeof( SH4::sWhyReset ) ); SH4::sVerified = SH4::sVerifyDrops = 0;
+	dbgio_printf( "[JIT] verif=%lu retires=%lu reset: nb=%lu plein=%lu tout=%lu segs=%lu\n", SH4::sVerified, SH4::sVerifyDrops, SH4::sWhyReset[0], SH4::sWhyReset[1], SH4::sWhyReset[2], SH4::sSegEvict ); SH4::sSegEvict = 0; memset( SH4::sWhyReset, 0, sizeof( SH4::sWhyReset ) ); SH4::sVerified = SH4::sVerifyDrops = 0;
 	dbgio_printf( "[JIT] blocs=%lu vidages=%lu interp=%lu liens=%lu ratees=%lu octets=%lu\n", SH4::sBlocks, SH4::sFlushes, SH4::sInterp, SH4::sLinks, SH4::sMiss, (u32)( (u8 *)SH4::sP - SH4::sBuf ) );
 	for( int k = 0; k < 6; k++ )
 	{
