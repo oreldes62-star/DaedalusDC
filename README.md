@@ -36,7 +36,7 @@ Pas encore essayé sur une vraie console.
 
 ## Télécharger
 
-Dans l'onglet **Releases** :
+Dans le dossier [`releases/`](releases/), une version par sous-dossier (la plus récente : `releases/v21/`) :
 
 - `DaedalusDC_vXX.zip` : le dossier `disque` prêt à remplir, les sources et l'exécutable
 - `DaedalusDC_vXX_sans_roms.cdi` : image disque avec le menu et les thèmes, **sans aucun jeu**

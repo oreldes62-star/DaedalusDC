@@ -11,5 +11,6 @@ __pycache__/
 *.iso
 cd/roms/*
 !cd/roms/LISEZMOI.txt
+!releases/**/*.cdi
 cd/boxart/
 cd/titles/
