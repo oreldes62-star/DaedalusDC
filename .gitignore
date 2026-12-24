@@ -2,4 +2,14 @@ build*/
 *.o
 *.d
 __pycache__/
-build-nojit/
+# Jamais de ROM ni d'image disque dans le depot
+*.z64
+*.n64
+*.v64
+*.cdi
+*.gdi
+*.iso
+cd/roms/*
+!cd/roms/LISEZMOI.txt
+cd/boxart/
+cd/titles/
