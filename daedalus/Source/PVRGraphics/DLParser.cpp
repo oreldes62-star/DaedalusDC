@@ -630,6 +630,15 @@ void CRDPStateManager::EnableTexturing( PVRRenderer * p_renderer, u32 psp_idx, u
 	{	
 		p_renderer->SetTexture( psp_idx, pTexture, ti.Left, ti.Top, ti.Width, ti.Height);
 		p_renderer->RttBind( ti.Address, ti.Pitch, ti.GetFormat(), ti.GetSize(), ti.Left, ti.Top );
+#ifndef DC_NOSHIFT
+		{
+			// Decalage de tuile : 1..10 divise, 11..15 multiplie les coordonnees
+			const RDP_Tile & rt( mTiles[ tile_idx ] );
+			u32 ss = rt.shift_s, st = rt.shift_t;
+			p_renderer->m_fShiftS = ss == 0 ? 1.0f : ss <= 10 ? 1.0f / f32( 1u << ss ) : f32( 1u << ( 16 - ss ) );
+			p_renderer->m_fShiftT = st == 0 ? 1.0f : st <= 10 ? 1.0f / f32( 1u << st ) : f32( 1u << ( 16 - st ) );
+		}
+#endif
 
 		PVRRenderer::ETextureAddressMode	mode_u;
 		PVRRenderer::ETextureAddressMode	mode_v;

@@ -807,7 +807,9 @@ void PVRRenderer::UpdateCombinerFull()
 			for( int c = 0; c < 3; c++ )
 			{
 				f32 a = CombIn( ca, c, cv[c], ft, fs, prim, env, 1.0f, 0.0f );
-				f32 b = CombIn( cb, c, cv[c], ft, fs, prim, env, 0.0f, 0.0f );
+				// Texture de detail (TEX0 - TEX1) : une seule texture ici, TEX1 vaut sa
+				// valeur moyenne, le grain de TEX0 reste visible (sol de Pokemon Stadium)
+				f32 b = ( ca == 1 && cb == 2 ) ? 0.5f : CombIn( cb, c, cv[c], ft, fs, prim, env, 0.0f, 0.0f );
 				f32 d = CombIn( cd, c, cv[c], ft, fs, prim, env, 1.0f, 0.0f );
 				f32 m;
 				if( cc < 6 ) m = CombIn( cc, c, cv[c], ft, fs, prim, env, 0.0f, 0.0f );
@@ -979,7 +981,11 @@ void PVRRenderer::RecompileHeader()
 		cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
 		cxt.depth.write = list != PVR_LIST_TR_POLY ? PVR_DEPTHWRITE_ENABLE : PVR_DEPTHWRITE_DISABLE;
 	}
+#ifndef DC_NOZGEQ
 	else if( list != PVR_LIST_OP_POLY && sTris3D )
+#else
+	else if( 0 )
+#endif
 	{
 		// Sans Z apres la 3D, en liste PT / TR : ces listes passent apres toute la
 		// liste opaque, ALWAYS les mettrait devant ce qui est dessine ensuite
@@ -2012,8 +2018,8 @@ void PVRRenderer::FlushTris()
 	{
 		for ( u32 v = 0; v < m_dwNumVertices; v++ )
 		{
-			m_ucVertexBuffer[v].tu = (m_ucVertexBuffer[v].tu - m_fTexLeft) * m_fInvTexWidth;
-			m_ucVertexBuffer[v].tv = (m_ucVertexBuffer[v].tv - m_fTexTop) * m_fInvTexHeight;
+			m_ucVertexBuffer[v].tu = (m_ucVertexBuffer[v].tu * m_fShiftS - m_fTexLeft) * m_fInvTexWidth;
+			m_ucVertexBuffer[v].tv = (m_ucVertexBuffer[v].tv * m_fShiftT - m_fTexTop) * m_fInvTexHeight;
 		}
 	}
 	

@@ -706,7 +706,7 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 		{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount();
 		  DecompressTexture(p_entry);
 		  const TextureInfo & ti = p_entry->GetTextureInfo();
-		  if( vi + 400 >= DC_TEXDUMP && ti.Width * ti.Height <= 4096 && ti.GetFormat() == 2 ) {
+		  if( vi + 400 >= DC_TEXDUMP && ti.Width * ti.Height <= 16384 && ( ti.Address & 0x7fffff ) >= 0x276000 && ( ti.Address & 0x7fffff ) < 0x280000 ) {
 		    u16 * px = (u16 *)p_entry->pTexture->GetTexels();
 		    dbgio_printf( "TXD %08lx %lu %lu\n", ti.Address, ti.Width, ti.Height );
 		    for( u32 i = 0; i < ti.Width * ti.Height; i += 32 ) { char b[200]; char * q = b; for( u32 j = 0; j < 32 && i + j < ti.Width * ti.Height; j++ ) q += sprintf( q, "%04x", px[i+j] ); dbgio_printf( "TXL %s\n", b ); } } }

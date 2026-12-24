@@ -281,7 +281,10 @@ protected:
 	bool m_bAlphaTestEnable;
 	bool m_bPunch;			// en-tete courant en liste punch-through
 	bool m_bHwFog;
-	bool m_bRttTex; f32 m_fRttOffU, m_fRttOffV;	// texture = rendu 3D hors ecran (RenderRtt)			// en-tete courant avec brouillard PowerVR par sommet
+	bool m_bRttTex; f32 m_fRttOffU, m_fRttOffV;
+public:
+	f32 m_fShiftS = 1.0f, m_fShiftT = 1.0f;	// decalage de la tuile N64 (shift s/t)
+private:	// texture = rendu 3D hors ecran (RenderRtt)			// en-tete courant avec brouillard PowerVR par sommet
 	bool m_bAlphaBlendEnable;
 	u32 m_dwAlphaBlendSrc;
 	u32 m_dwAlphaBlendDst;
