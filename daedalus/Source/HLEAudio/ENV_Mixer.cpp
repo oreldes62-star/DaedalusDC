@@ -67,7 +67,9 @@ void ENVMIXER_GE(AudioHLECommand command [[maybe_unused]]) {
 //*****************************************************************************
 static inline s16 Sat16(s32 t) { return (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t); }
 
-template <bool SW, int X0, int X1, int X2, int X3>
+bool gAudioEco = false;	// son economique : pas d'envoi vers la reverberation
+
+template <bool SW, int X0, int X1, int X2, int X3, bool NW = false>
 static void EnvMix2Loop(s16 *buffs3, s16 *bufft6, s16 *bufft7, s16 *buffs0, s16 *buffs1,
                         s32 count, u32 adder, int groups) {
   while (count > 0) {
@@ -84,7 +86,7 @@ static void EnvMix2Loop(s16 *buffs3, s16 *bufft6, s16 *bufft7, s16 *buffs0, s16 
         const s32 w10 = (s16)(((s32)(s16)v10 * ec) >> 16) ^ X3;          \
         p6[k] = Sat16(p6[k] + (s16)v9);                                  \
         p7[k] = Sat16(p7[k] + (s16)v10);                                 \
-        if (!SW) {                                                       \
+        if (NW) {} else if (!SW) {                                       \
           p0[k] = Sat16(p0[k] + (s16)w9);                                \
           p1[k] = Sat16(p1[k] + (s16)w10);                               \
         } else {                                                         \
@@ -121,6 +123,9 @@ static const EnvMix2Fn gEnvMix2Fn[32] = {
   EM2_4(false, 0, 0), EM2_4(false, 0, 1), EM2_4(false, 1, 0), EM2_4(false, 1, 1),
   EM2_4(true, 0, 0), EM2_4(true, 0, 1), EM2_4(true, 1, 0), EM2_4(true, 1, 1),
 };
+// Sans les sorties d'effet (son economique) : seules les voies directes
+#define EM2N(a, b) EnvMix2Loop<false, (a) ? -1 : 0, (b) ? -1 : 0, 0, 0, true>
+static const EnvMix2Fn gEnvMix2FnNW[4] = { EM2N(0, 0), EM2N(0, 1), EM2N(1, 0), EM2N(1, 1) };
 
 void ENVMIXER2(AudioHLECommand command) {
   // fprintf (dfile, "ENVMIXER: cmd0 = %08X, cmd1 = %08X\n", command.cmd0,
@@ -171,7 +176,10 @@ void ENVMIXER2(AudioHLECommand command) {
     return;
 
   const int sel = (swap01 ? 16 : 0) | (v2[0] ? 8 : 0) | (v2[1] ? 4 : 0) | (v2[2] ? 2 : 0) | (v2[3] ? 1 : 0);
-  gEnvMix2Fn[sel](buffs3, bufft6, bufft7, buffs0, buffs1, count, adder, groups);
+  if (gAudioEco)
+    gEnvMix2FnNW[(v2[0] ? 2 : 0) | (v2[1] ? 1 : 0)](buffs3, bufft6, bufft7, buffs0, buffs1, count, adder, groups);
+  else
+    gEnvMix2Fn[sel](buffs3, bufft6, bufft7, buffs0, buffs1, count, adder, groups);
 }
 
 void ENVMIXER3(AudioHLECommand command) {

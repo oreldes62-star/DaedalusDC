@@ -110,6 +110,8 @@ void ShowSplash(const char* filename, uint16 duration, uint16 fade_duration, voi
 #define SETTINGS_VERSION 1
 #define SETTINGS_FILE "daed64.cfg"
 
+extern bool gAudioEco;
+extern bool gFrontBigSnd;
 struct SDaedalusSettings
 {
 	uint16 version;
@@ -118,7 +120,8 @@ struct SDaedalusSettings
 	uint8 auto_save, show_fps, menu_music, scanlines, layout;
 	uint8 buttons[PAD_BUTTONS];
 	uint8 nofog;		/* 0 = brouillard PowerVR (defaut, compatible anciennes sauvegardes) */
-	uint8 pad[14];
+	uint8 bigsnd;		/* 1 = grande reserve de son */
+	uint8 pad[13];
 };
 
 /* ---------------------------------------------------------------------
@@ -253,7 +256,7 @@ static void fill_game_settings(GameSettings* g)
 
 static void use_game_settings(const GameSettings* g)
 {
-	gFrontSkip = g->skip <= 3 ? g->skip : 0;
+	gFrontSkip = g->skip <= 4 ? g->skip : 0;
 	pad_layout = g->layout < PAD_LAYOUTS ? g->layout : 0;
 	gFrontFilter = g->filter ? 1 : 0;
 }
@@ -277,7 +280,7 @@ void SaveSettings()
 	s.version = SETTINGS_VERSION;
 	strcpy(s.theme_dir, theme_dir);
 	s.filter = g.filter; s.skip = g.skip; s.layout = g.layout;
-	s.sound = gFrontSound; s.dynarec = gFrontDynarec; s.mempak = gFrontMempak;
+	s.sound = !gFrontSound ? 0 : gAudioEco ? 2 : 1; s.bigsnd = gFrontBigSnd; s.dynarec = gFrontDynarec; s.mempak = gFrontMempak;
 	s.auto_save = auto_save; s.show_fps = show_fps; s.menu_music = menu_music;
 	s.scanlines = scanlines_level;
 	{ extern bool gHwFog; s.nofog = !gHwFog; }
@@ -310,7 +313,7 @@ void LoadSettings()
 	GameSettings g;
 	g.filter = s.filter; g.skip = s.skip; g.layout = s.layout;
 	use_game_settings(&g);
-	gFrontSound = s.sound; gFrontDynarec = s.dynarec; gFrontMempak = s.mempak;
+	gFrontSound = s.sound != 0; gAudioEco = s.sound == 2; gFrontBigSnd = s.bigsnd == 1; gFrontDynarec = s.dynarec; gFrontMempak = s.mempak;
 	auto_save = s.auto_save; show_fps = s.show_fps; menu_music = s.menu_music;
 	scanlines_level = s.scanlines <= 3 ? s.scanlines : 0;
 	{ extern bool gHwFog; gHwFog = !s.nofog; }
@@ -466,10 +469,25 @@ void Front_Overlay()
 bool Front_SkipFrame()
 {
 	static uint32 count = 0, in_row = 0;
-	if (gFrontSkip >= 2)
+	if (gFrontSkip == 2 || gFrontSkip == 3)
 		return (count++ % gFrontSkip) != 0;
 	if (gFrontSkip == 1)
 		return false;
+	if (gFrontSkip == 4)
+	{
+		/* Regulier : rythme fixe (0, 1 sur 2, 2 sur 3), change seulement apres un
+		   retard (ou une avance) qui dure, pour un mouvement sans a-coups */
+		static uint32 cadence = 0, phase = 0, late = 0, early = 0;
+		const uint32 vi = Core_VIPeriodUs();
+		if (gFrontLagUs > vi * 2) { ++late; early = 0; }
+		else if (gFrontLagUs < vi / 2) { ++early; late = 0; }
+		else { late = early = 0; }
+		if (late > 20 && cadence < 1) { ++cadence; late = 0; phase = 0; }	/* au plus 1 sur 2 : sauter plus ne rattrape pas un retard du processeur */
+		if (early > 90 && cadence > 0) { --cadence; early = 0; phase = 0; }
+		bool skip = (phase % (cadence + 1)) != 0;
+		++phase;
+		return skip;
+	}
 #ifndef DC_SKIPMAX
 #define DC_SKIPMAX 2
 #endif
@@ -523,6 +541,7 @@ void Front_AudioPush(const u32* samples, u32 count)
 	scherzo_snd_stream_poll();
 }
 
+bool gFrontBigSnd = false;
 static uint32 snd_step = 65536, snd_frac = 0;	/* pas de lecture (16.16) : < 1 etire le son */
 static inline uint32 snd_lerp(uint32 a, uint32 b, uint32 f)	/* f sur 8 bits */
 {
@@ -536,7 +555,7 @@ static void* game_get_sound(int bytes_requested, int* bytes_returned)
 	int frames = bytes_requested / 4;
 	if (frames > SND_OUT_FRAMES)
 		frames = SND_OUT_FRAMES;
-	uint32 target = snd_rate / 20;         /* 50 ms */
+	uint32 target = gFrontBigSnd ? snd_rate / 8 : snd_rate / 20;	/* 125 ms ou 50 ms */
 	if (snd_level() > 4 * target + (uint32) frames)
 		{ snd_rd = snd_wr - (target + frames); snd_frac = 0; }   /* too late: catch up */
 	int avail = (int) snd_level();
@@ -1293,8 +1312,8 @@ void OnGameLayout(DCMenu* m, DCMenuItem* i, int v) { game_setting(&pad_layout, v
 
 static void add_skip_choices(DCMenuItem* it)
 {
-	static const char* n[4] = { "Auto", "Off", "Skip 1", "Skip 2" };
-	for (int k = 0; k < 4; ++k)
+	static const char* n[5] = { "Auto", "Off", "Skip 1", "Skip 2", "Steady" };
+	for (int k = 0; k < 5; ++k)
 		it->AddChoice(n[k], k, gFrontSkip == k);
 }
 
@@ -1634,7 +1653,9 @@ void OnChangeFrameskip(DCMenu* m, DCMenuItem* i, int v) { set_global(&gFrontSkip
 void OnChangeScanlines(DCMenu* m, DCMenuItem* i, int v) { scanlines_level = v; }
 void OnChangeShowFps(DCMenu* m, DCMenuItem* i, int v) { show_fps = v; }
 void OnChangeAutoSave(DCMenu* m, DCMenuItem* i, int v) { auto_save = v != 0; }
-void OnChangeSound(DCMenu* m, DCMenuItem* i, int v) { gFrontSound = v != 0; }
+extern bool gAudioEco;
+void OnChangeSound(DCMenu* m, DCMenuItem* i, int v) { gFrontSound = v != 0; gAudioEco = v == 2; }
+void OnChangeSndBuf(DCMenu* m, DCMenuItem* i, int v) { gFrontBigSnd = v != 0; }
 void OnChangeCpu(DCMenu* m, DCMenuItem* i, int v) { gFrontDynarec = v != 0; }
 void OnChangeMempak(DCMenu* m, DCMenuItem* i, int v) { gFrontMempak = v != 0; }
 extern bool gHwFog;
@@ -1661,6 +1682,7 @@ void OnOptions(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
 	it->AddChoice("Off", 1, skip == 1);
 	it->AddChoice("Skip 1", 2, skip == 2);
 	it->AddChoice("Skip 2", 3, skip == 3);
+	it->AddChoice("Steady", 4, skip == 4);
 	it = options_menu.AddItem("Textures", OnChangeFilter);
 	it->AddChoice("Smooth", 1, filter == 1);
 	it->AddChoice("Pixels", 0, filter == 0);
@@ -1673,8 +1695,12 @@ void OnOptions(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
 	it->AddChoice("On", 1, gHwFog);
 	it->AddChoice("Off", 0, !gHwFog);
 	it = options_menu.AddItem("Sound", OnChangeSound);
-	it->AddChoice("On", 1, gFrontSound);
-	it->AddChoice("Off", 0, !gFrontSound);
+	it->AddChoice("On", 1, gFrontSound && !gAudioEco);
+	it->AddChoice("Eco (no reverb)", 2, gFrontSound && gAudioEco);
+	it->AddChoice("Off (no emulation)", 0, !gFrontSound);
+	it = options_menu.AddItem("Sound Buffer", OnChangeSndBuf);
+	it->AddChoice("Normal", 0, !gFrontBigSnd);
+	it->AddChoice("Large", 1, gFrontBigSnd);
 	it = options_menu.AddItem("Menu Music", OnChangeMenuMusic);
 	it->AddChoice("On", 1, menu_music);
 	it->AddChoice("Off", 0, !menu_music);
@@ -2138,6 +2164,12 @@ int main(int argc, char** argv)
 		gamedata_add_recent(rom_filename);
 		rom_browser.Invalidate();
 		apply_game_settings();
+#ifdef DC_TESTSKIP
+		gFrontSkip = DC_TESTSKIP;
+#endif
+#ifdef DC_TESTSND
+		gFrontSound = DC_TESTSND != 0; gAudioEco = DC_TESTSND == 2;
+#endif
 		toast("L + R + Start: menu", 5000);
 		fps_window_start = 0;
 		game_sound_start();

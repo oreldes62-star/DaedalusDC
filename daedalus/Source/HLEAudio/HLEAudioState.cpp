@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "Utility/MathUtil.h"
 #include "HLEAudio/HLEAudioInternal.h"
 #include "HLEAudio/HLEAudioState.h"
+extern bool gAudioEco;
 #include "Utility/FastMemcpy.h"
 
 inline s32 FixedPointMulFull16(s32 a, s32 b) {
@@ -161,7 +162,7 @@ void AudioHLEState::EnvMixer(u8 flags, u32 address) {
     if (LAdderStart == LTrg && RAdderStart == RTrg) {
       s32 n = left * 8;
       MixTwo(inp, out, oMainR, aux1, oMainL, n);
-      if (AuxIncRate) MixTwo(inp, aux2, oAuxR, aux3, oAuxL, n);
+      if (AuxIncRate && !gAudioEco) MixTwo(inp, aux2, oAuxR, aux3, oAuxL, n);
       break;
     }
     if (LAdderStart != LTrg) {
@@ -183,7 +184,7 @@ void AudioHLEState::EnvMixer(u8 flags, u32 address) {
       if (RVol <= 0 ? RAcc < RTrg : RAcc > RTrg) { RAcc = RTrg; RAdderStart = RTrg; }
       s32 l = LAcc >> 16, r = RAcc >> 16;
       MixTwo(inp, out, (Dry * r + 0x4000) >> 15, aux1, (Dry * l + 0x4000) >> 15, 4);
-      if (AuxIncRate) MixTwo(inp, aux2, (Wet * r + 0x4000) >> 15, aux3, (Wet * l + 0x4000) >> 15, 4);
+      if (AuxIncRate && !gAudioEco) MixTwo(inp, aux2, (Wet * r + 0x4000) >> 15, aux3, (Wet * l + 0x4000) >> 15, 4);
       inp += 4; out += 4; aux1 += 4; aux2 += 4; aux3 += 4;
     }
     left--;
