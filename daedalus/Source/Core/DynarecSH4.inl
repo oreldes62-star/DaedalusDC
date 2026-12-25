@@ -11,6 +11,9 @@
 // l'interpreteur AVANT d'avoir modifie l'etat : il rejoue alors l'instruction.
 //*****************************************************************************
 #include <arch/cache.h>
+#ifdef DC_DBLVERIFY
+void DblCheck( u32 op );
+#endif
 
 namespace SH4
 {
@@ -340,10 +343,23 @@ static int Class( u32 op )
 		case 0: case 4: return 1;
 		case 1: case 2: case 5: case 6: return 2;
 		case 16:
-			switch( op & 63 ) { case 0: case 1: case 2: case 4: case 5: case 6: case 7: case 13: case 50: case 60: case 62: return 1; }
+			switch( op & 63 ) { case 0: case 1: case 2: case 4: case 5: case 6: case 7: case 13: case 50: case 60: case 62: return 1;
+#ifndef DC_NODBL
+			case 33: return ( sFpuBits & 4 ) ? 2 : 1;
+#endif
+			}
 			return 2;
+#ifndef DC_NODBL
+		case 17:	// format D (FR=0) : calcule par le SH4 en double precision
+			if( sFpuBits & 4 ) return 2;
+			switch( op & 63 ) { case 0: case 1: case 2: case 3: case 5: case 6: case 7: case 32: case 50: case 60: case 62: return 1; }
+			return 2;
+		case 21: return 2;
+		case 20: return ( op & 63 ) == 32 || ( ( op & 63 ) == 33 && !( sFpuBits & 4 ) ) ? 1 : 2;
+#else
 		case 17: case 21: return 2;
 		case 20: return ( op & 63 ) == 32 ? 1 : 2;
+#endif
 		}
 		return 0;
 	}
@@ -464,6 +480,81 @@ static void SetC()		// bit C de FCR31 := r2 (0/1)
 	E( 0x2102 );								// mov.l r0,@r1
 }
 
+// Double N64 (FR=0 : mot bas dans f, mot haut dans f+1) <-> DR du SH4 (FRpair = haut, FRimpair = bas)
+static void DLoad( int f, int dr )
+{
+	MOVI( ( f + 1 ) * 8 - 128, 0 ); E( 0xF006 | NM( dr, 14 ) );
+	MOVI( f * 8 - 128, 0 ); E( 0xF006 | NM( dr + 1, 14 ) );
+}
+#ifdef DC_DBLVERIFY
+u32 sDblChk[2];
+static void ChkStore( int fr0 )		// resultat natif -> sDblChk (verification contre l'interpreteur)
+{
+	Lit( (u32)sDblChk, 2 ); E( 0xF00A | NM( 2, fr0 ) ); ADDI( 4, 2 ); E( 0xF00A | NM( 2, fr0 + 1 ) );
+}
+#endif
+static void DStore( int f, int dr )
+{
+#ifdef DC_DBLVERIFY
+	ChkStore( dr ); return;
+#endif
+	FDrop( f ); FDrop( f + 1 );
+	MOVI( ( f + 1 ) * 8 - 128, 0 ); E( 0xF007 | NM( 14, dr ) );
+	MOVI( f * 8 - 128, 0 ); E( 0xF007 | NM( 14, dr + 1 ) );
+}
+static void PrOn()	{ E( 0x016A ); MOVI( 8, 2 ); E( 0x4228 ); E( 0x221B ); E( 0x426A ); }	// sts fpscr,r1 ; r2 = r1 | PR ; lds r2,fpscr
+static void PrOff()	{ E( 0x416A ); }													// lds r1,fpscr
+static bool OpDouble( u32 op )
+{
+	const int fs = iRD, ft = iRT, fd = iSA, rs = iRS;
+	if( rs == 16 )		// CVT.D.S
+	{
+		int a = FGet( fs ); E( 0xF01D | ( a << 8 ) );
+		PrOn(); E( 0xF0AD ); PrOff();				// fcnvsd fpul,dr0
+		DStore( fd, 0 ); return true;
+	}
+	if( rs == 20 )		// CVT.D.W
+	{
+		int a = FGet( fs ); E( 0xF01D | ( a << 8 ) );
+		PrOn(); E( 0xF02D ); PrOff();				// float fpul,dr0
+		DStore( fd, 0 ); return true;
+	}
+	switch( op & 63 )
+	{
+	case 0: case 1: case 2: case 3:
+		DLoad( fs, 0 ); DLoad( ft, 2 );
+		PrOn(); E( 0xF020 | ( op & 3 ) ); PrOff();	// fadd/fsub/fmul/fdiv dr2,dr0
+		DStore( fd, 0 ); return true;
+	case 6:		// MOV.D
+		DLoad( fs, 0 ); DStore( fd, 0 ); return true;
+	case 5: case 7:
+		DLoad( fs, 0 );
+		PrOn(); E( ( op & 63 ) == 5 ? 0xF05D : 0xF04D ); PrOff();
+		DStore( fd, 0 ); return true;
+	case 32:	// CVT.S.D
+		{
+			DLoad( fs, 0 );
+			PrOn(); E( 0xF0BD ); PrOff();			// fcnvds dr0,fpul
+#ifdef DC_DBLVERIFY
+			E( 0x025A ); Lit( (u32)sDblChk, 3 ); E( 0x2322 ); return true;	// sts fpul,r2 ; mov.l r2,@r3
+#endif
+			int d = 4 + FAlloc(); E( 0xF00D | ( d << 8 ) ); FSet( fd, d );
+		}
+		return true;
+	case 50: case 60: case 62:
+		DLoad( fs, 0 ); DLoad( ft, 2 );
+		PrOn();
+		if( ( op & 63 ) == 50 ) { E( 0xF024 ); E( 0x0229 ); }			// fcmp/eq dr2,dr0 ; movt r2
+		else if( ( op & 63 ) == 60 ) { E( 0xF205 ); E( 0x0229 ); }		// fcmp/gt dr0,dr2 (fs < ft)
+		else { E( 0xF205 ); E( 0x0229 ); E( 0xF204 ); E( 0x0329 ); E( 0x223B ); }
+		PrOff();
+#ifdef DC_DBLVERIFY
+		Lit( (u32)sDblChk, 3 ); E( 0x2322 ); return true;
+#endif
+		SetC(); return true;
+	}
+	return false;
+}
 static void Op( u32 op, u32 pc, int n )
 {
 	sPin = 0; sFPin = 0;
@@ -636,6 +727,14 @@ static void Op( u32 op, u32 pc, int n )
 				E( 0x405A | ( a << 8 ) ); E( 0xF00D | ( s << 8 ) );
 				FSet( fs, s );
 			}
+#ifndef DC_NODBL
+			else if( ( rs == 17 || ( rs == 16 && ( op & 63 ) == 33 ) || ( rs == 20 && ( op & 63 ) == 33 ) ) && OpDouble( op ) )
+			{
+#ifdef DC_DBLVERIFY
+				CallHandler( op ); LI( op, 4 ); Lit( (u32)::DblCheck, 1 ); E( 0x410B ); NOP(); Forget();
+#endif
+			}
+#endif
 			else if( rs == 20 )	// CVT.S.W : le registre contient un entier brut
 			{
 				int a = FGet( fs ), d = 4 + FAlloc();
@@ -1065,6 +1164,20 @@ static void VerifyAll()
 }
 } // namespace SH4
 
+#ifdef DC_DBLVERIFY
+void DblCheck( u32 op )
+{
+	static u32 nbad, nok;
+	const u32 fd = ( op >> 6 ) & 31, f = op & 63, rs = ( op >> 21 ) & 31;
+	u32 a0, a1, b0 = SH4::sDblChk[0], b1 = SH4::sDblChk[1];
+	bool bad;
+	if( rs == 17 && f >= 48 ) { a0 = ( g_qwCCR[1][31]._u32[0] >> 23 ) & 1; bad = a0 != b0; a1 = 0; }
+	else if( rs == 17 && f == 32 ) { a0 = g_qwCPR[1][fd]._u32[0]; a1 = 0; bad = a0 != b0; }
+	else { a0 = g_qwCPR[1][fd+1]._u32[0]; a1 = g_qwCPR[1][fd]._u32[0]; bad = a0 != b0 || a1 != b1; }
+	if( bad ) { if( nbad++ < 40 ) dbgio_printf( "DBLBAD op=%08lx interp=%08lx:%08lx jit=%08lx:%08lx\n", op, a0, a1, b0, b1 ); }
+	else if( ( ++nok & 0xFFFF ) == 0 ) dbgio_printf( "DBLOK %lu bad=%lu\n", nok, nbad );
+}
+#endif
 bool gJitSafe = false;		// option du menu : ancien comportement (vidage complet)
 void Dynarec_VerifyAll()
 {
