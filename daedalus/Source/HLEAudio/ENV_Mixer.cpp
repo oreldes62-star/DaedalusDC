@@ -67,6 +67,7 @@ void ENVMIXER_GE(AudioHLECommand command [[maybe_unused]]) {
 //*****************************************************************************
 static inline s16 Sat16(s32 t) { return (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t); }
 
+bool gAudioLag = false;	// son allege automatiquement tant que l'emulation est en retard
 bool gAudioEco = false;	// son economique : pas d'envoi vers la reverberation
 
 template <bool SW, int X0, int X1, int X2, int X3, bool NW = false>
@@ -176,7 +177,7 @@ void ENVMIXER2(AudioHLECommand command) {
     return;
 
   const int sel = (swap01 ? 16 : 0) | (v2[0] ? 8 : 0) | (v2[1] ? 4 : 0) | (v2[2] ? 2 : 0) | (v2[3] ? 1 : 0);
-  if (gAudioEco)
+  if (gAudioEco || gAudioLag)
     gEnvMix2FnNW[(v2[0] ? 2 : 0) | (v2[1] ? 1 : 0)](buffs3, bufft6, bufft7, buffs0, buffs1, count, adder, groups);
   else
     gEnvMix2Fn[sel](buffs3, bufft6, bufft7, buffs0, buffs1, count, adder, groups);

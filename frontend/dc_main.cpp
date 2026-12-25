@@ -110,7 +110,7 @@ void ShowSplash(const char* filename, uint16 duration, uint16 fade_duration, voi
 #define SETTINGS_VERSION 1
 #define SETTINGS_FILE "daed64.cfg"
 
-extern bool gAudioEco;
+extern bool gAudioEco, gAudioLag;
 extern bool gFrontBigSnd;
 extern bool gJitSafe;
 struct SDaedalusSettings
@@ -428,7 +428,7 @@ static void fps_update()
 	unsigned snd = fps_snd_req ? (unsigned) (100ull * (fps_snd_req - fps_snd_under) / fps_snd_req) : 0;
 	sprintf(fps_text, "%u fps  speed %u%%  snd %u%%", shown, speed, snd);
 #ifdef DC_STAT
-	printf("[FPS] %s lag=%lu trous=%lu\n", fps_text, (unsigned long) gFrontLagUs, (unsigned long) fps_snd_gaps);
+	printf("[FPS] %s lag=%lu trous=%lu eco=%d\n", fps_text, (unsigned long) gFrontLagUs, (unsigned long) fps_snd_gaps, (int) gAudioLag);
 #endif
 	fps_snd_req = fps_snd_under = 0; fps_snd_gaps = 0;
 	fps_drawn = fps_vis = 0;
@@ -471,6 +471,15 @@ void Front_Overlay()
 bool Front_SkipFrame()
 {
 	static uint32 count = 0, in_row = 0;
+#ifndef DC_NOAUDIOLAG
+	/* En retard depuis ~1/3 s : reverberation et filtre coupes jusqu'au retour a la normale (~1 s) */
+	{
+		static uint32 late = 0, ok = 0;
+		const uint32 vi = Core_VIPeriodUs();
+		if (gFrontLagUs > vi * 2) { ok = 0; if (++late > 6) gAudioLag = true; }
+		else if (gFrontLagUs < vi / 2) { late = 0; if (++ok > 20) gAudioLag = false; }
+	}
+#endif
 	if (gFrontSkip == 2 || gFrontSkip == 3)
 		return (count++ % gFrontSkip) != 0;
 	if (gFrontSkip == 1)
@@ -573,7 +582,7 @@ static void* game_get_sound(int bytes_requested, int* bytes_returned)
 	{
 		int lvl = avail;
 		int32 want = 65536 + (int32) ((int64) (lvl - (int) target * 2) * 8000 / (int) target);
-		if (want < 57672) want = 57672;		/* 0,88 */
+		if (want < 55705) want = 55705;		/* 0,85 */
 		if (want > 66847) want = 66847;		/* 1,02 : rattrape doucement */
 		snd_step += (want - (int32) snd_step) / 8;
 		uint32 r = snd_rd, f = snd_frac;
@@ -1656,7 +1665,7 @@ void OnChangeFrameskip(DCMenu* m, DCMenuItem* i, int v) { set_global(&gFrontSkip
 void OnChangeScanlines(DCMenu* m, DCMenuItem* i, int v) { scanlines_level = v; }
 void OnChangeShowFps(DCMenu* m, DCMenuItem* i, int v) { show_fps = v; }
 void OnChangeAutoSave(DCMenu* m, DCMenuItem* i, int v) { auto_save = v != 0; }
-extern bool gAudioEco;
+extern bool gAudioEco, gAudioLag;
 void OnChangeSound(DCMenu* m, DCMenuItem* i, int v) { gFrontSound = v != 0; gAudioEco = v == 2; }
 void OnChangeSndBuf(DCMenu* m, DCMenuItem* i, int v) { gFrontBigSnd = v != 0; }
 void OnChangeJitSafe(DCMenu* m, DCMenuItem* i, int v) { gJitSafe = v != 0; }

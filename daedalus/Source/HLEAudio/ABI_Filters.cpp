@@ -41,7 +41,7 @@ void FILTER2(AudioHLECommand command) {
   }
 
   lutt5 = (short *)(save + 0x10);
-  { extern bool gAudioEco; if (gAudioEco) return; }	// son economique : filtre saute
+  { extern bool gAudioEco, gAudioLag; if (gAudioEco || gAudioLag) return; }	// son economique : filtre saute
 
   //			lutt5 = (short *)(dmem + 0xFC0);
   //			lutt6 = (short *)(dmem + 0xFE0);
