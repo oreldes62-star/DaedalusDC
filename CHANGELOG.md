@@ -1,5 +1,16 @@
 # Journal des versions
 
+## Nouveautes de la version 26 (fluidite)
+- Dessin : 31,5 -> 23,7 ms par image dans l'intro de Zelda. Sommets et lumieres
+  calcules par l'unite vectorielle du SH4, triangles hors ecran ou de dos rejetes
+  avant tout calcul, decoupe reduite aux bords utiles, commandes sans effet sautees.
+- Son : quand le jeu est en retard depuis plus d'une seconde, un echantillon sur deux
+  est calcule et l'autre est interpole (aigus un peu attenues). Retour automatique
+  au son complet des qu'il y a de la marge.
+- Mesures Flycast, images par seconde, v25 -> v26 : intro de Zelda 6,7 -> 10,0 ;
+  foret Kokiri 8,4 -> 10,8 ; Smash a Hyrule 22 -> 29 ; Mario Kart 19,4 -> 20,2 ;
+  Mario 64 et Pokemon Stadium presque inchanges.
+
 ## Nouveautes de la version 25 (routines natives)
 - 19 fonctions de calcul de Zelda Ocarina of Time refaites pour le SH4 : sinus,
   cosinus, arc tangente, matrices, personnages animes, collisions au sol, voix et
