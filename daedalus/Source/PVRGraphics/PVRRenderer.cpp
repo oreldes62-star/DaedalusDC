@@ -1022,6 +1022,8 @@ void PVRRenderer::RecompileHeader()
 		// Punch-through : seul l'alpha de la texture decide (l'alpha des sommets sert au brouillard)
 		if( m_bPunch && cxt.txr.env == PVR_TXRENV_MODULATEALPHA ) cxt.txr.env = PVR_TXRENV_MODULATE;
 		cxt.txr.alpha = mTexAlpha ? PVR_TXRALPHA_ENABLE : PVR_TXRALPHA_DISABLE;
+		// ALPHA_CVG_SEL sans CVG_X_ALPHA : surface opaque ordinaire, l'alpha de la texture ne perce rien
+		if( m_bPunch && !gRDPOtherMode.cvg_x_alpha ) cxt.txr.alpha = PVR_TXRALPHA_DISABLE;
 	}
 
     // Header kompilieren (sauf si le contexte n'a pas change)
@@ -1842,7 +1844,7 @@ inline void PVRRenderer::FlushN64Vertices(pvr_dr_state_t &dr_state, N64VERTEX *v
 // u/w et v/w aussi : les textures gardent leur perspective.
 //*****************************************************************************
 static N64VERTEX sScOut[ 3072 ];
-char gCurTexDesc[96] = "";
+char gCurTexDesc[160] = "";
 
 static inline void ScLerp( N64VERTEX & o, const N64VERTEX & a, const N64VERTEX & b, f32 t )
 {
@@ -1978,7 +1980,7 @@ void PVRRenderer::FlushN64Tris(N64VERTEX *v, u32 count)
     {
 #ifdef DC_DUMPVI
 	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN )
-		dbgio_printf( "TRI PT [%s] n=%lu (%d,%d) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", gCurTexDesc, count, (int)v->pos.x, (int)v->pos.y, (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
+		dbgio_printf( "TRI PT [%s] n=%lu uv %d,%d %d,%d %d,%d (%d,%d) (%d,%d) col=%08lx om=%08lx mux=%08lx %08lx\n", gCurTexDesc, count, (int)(v[0].tu*100),(int)(v[0].tv*100),(int)(v[1].tu*100),(int)(v[1].tv*100),(int)(v[2].tu*100),(int)(v[2].tv*100), (int)v->pos.x, (int)v->pos.y, (int)v[2].pos.x, (int)v[2].pos.y, v->dcDiffuse, gRDPOtherMode._u32[0], gRDPMux.cmd0, gRDPMux.cmd1 ); }
 #endif
         if( rtt ) return StoreRtt( v, count, 1 );
         return StoreTris( v, count, true );

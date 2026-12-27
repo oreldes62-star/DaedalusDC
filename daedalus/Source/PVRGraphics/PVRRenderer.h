@@ -157,6 +157,9 @@ public:
 		TAM_NUM_ADDRESS_MODES,
 	};
 
+	// Origine de la tuile (SetTileSize), en texels et quarts de texel : soustraite des coordonnees, meme pour un bloc charge et
+	// meme si la texture ne change pas (yeux, bouches et cheveux de Smash)
+	void				SetTileOrigin( f32 s, f32 t ) { if( m_bRttTex ) { m_fTexLeft += s; m_fTexTop += t; } else { m_fTexLeft = s; m_fTexTop = t; } }
 	void				SetTexture( u32 index, CTexture* lpsTexture, s32  nTileLeft, s32 nTileTop, u32 dwTileWidth, u32 dwTileHeight);
 	void				SetTextureGen(bool bTextureGen);
 	void				SetTextureScale(float fScaleX, float fScaleY);

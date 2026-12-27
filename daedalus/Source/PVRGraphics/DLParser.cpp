@@ -549,11 +549,15 @@ const TextureInfo & CRDPStateManager::GetTextureInfo( u32 idx ) const
 		ti.Width = tile_right - tile_left;
 		ti.Height = tile_bottom - tile_top;
 #ifndef DC_NOMASKCLIP
+		// Miroir borne (clamp + mirror, tuile = 2 motifs) : la PowerVR ne sait pas borner apres un miroir, on fabrique la texture
+		// double (casquette de Mario, visages dans Smash)
+		const bool dbl_s = rdp_tile.clamp_s && rdp_tile.mirror_s && rdp_tile.mask_s && rdp_tile.mask_s <= 6 && ti.Width  == ( 2u << rdp_tile.mask_s );
+		const bool dbl_t = rdp_tile.clamp_t && rdp_tile.mirror_t && rdp_tile.mask_t && rdp_tile.mask_t <= 6 && ti.Height == ( 2u << rdp_tile.mask_t );
 		// Repetition N64 : la texture se limite au motif (2^masque) et la PowerVR
 		// repete/miroite elle-meme (wrap/flip), au lieu de fabriquer une enorme texture
-		if( rdp_tile.mask_s && rdp_tile.mask_s < 11 && ( 1u << rdp_tile.mask_s ) < ti.Width )
+		if( !dbl_s && rdp_tile.mask_s && rdp_tile.mask_s < 11 && ( 1u << rdp_tile.mask_s ) < ti.Width )
 			ti.Width = 1u << rdp_tile.mask_s;
-		if( rdp_tile.mask_t && rdp_tile.mask_t < 11 && ( 1u << rdp_tile.mask_t ) < ti.Height )
+		if( !dbl_t && rdp_tile.mask_t && rdp_tile.mask_t < 11 && ( 1u << rdp_tile.mask_t ) < ti.Height )
 			ti.Height = 1u << rdp_tile.mask_t;
 #endif
 		ti.Pitch = pitch;
@@ -620,8 +624,8 @@ void CRDPStateManager::EnableTexturing( PVRRenderer * p_renderer, u32 psp_idx, u
 
 	CTexture *				pTexture( GetTexture( tile_idx, ti ) );
 #ifdef DC_DUMPVI
-	{ extern char gCurTexDesc[96]; const RDP_Tile & t = mTiles[ tile_idx ];
-	  sprintf( gCurTexDesc, "f%d s%d %dx%d @%08lx p%ld tm%03x pal%d tl%d ln%d c%d%d m%d,%d", ti.GetFormat(), ti.GetSize(), ti.Width, ti.Height, ti.Address, (long)ti.Pitch, t.tmem, t.palette, gRDPOtherMode.text_tlut, t.line, t.clamp_s|(t.mirror_s<<1), t.clamp_t|(t.mirror_t<<1), t.mask_s, t.mask_t ); }
+	{ extern char gCurTexDesc[160]; const RDP_Tile & t = mTiles[ tile_idx ];
+	  sprintf( gCurTexDesc, "f%d s%d %dx%d @%08lx p%ld tm%03x pal%d tl%d ln%d c%d%d m%d,%d ul%d,%d lr%d,%d sh%d,%d", ti.GetFormat(), ti.GetSize(), ti.Width, ti.Height, ti.Address, (long)ti.Pitch, t.tmem, t.palette, gRDPOtherMode.text_tlut, t.line, t.clamp_s|(t.mirror_s<<1), t.clamp_t|(t.mirror_t<<1), t.mask_s, t.mask_t, mTileSizes[tile_idx].left, mTileSizes[tile_idx].top, mTileSizes[tile_idx].right, mTileSizes[tile_idx].bottom, t.shift_s, t.shift_t ); }
 	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN ) {
 	  const RDP_Tile & t = mTiles[ tile_idx ];
 	  dbgio_printf( "TEX t%lu fmt%d siz%d %dx%d (%d,%d) pitch %ld addr %08lx tmem %03x pal %d tlut %d line %d cms %d cmt %d mask %d,%d\n", tile_idx, ti.GetFormat(), ti.GetSize(), ti.Width, ti.Height, ti.Left, ti.Top, (long)ti.Pitch, ti.Address, t.tmem, t.palette, gRDPOtherMode.text_tlut, t.line, t.clamp_s|(t.mirror_s<<1), t.clamp_t|(t.mirror_t<<1), t.mask_s, t.mask_t ); } }
@@ -630,6 +634,7 @@ void CRDPStateManager::EnableTexturing( PVRRenderer * p_renderer, u32 psp_idx, u
 	{	
 		p_renderer->SetTexture( psp_idx, pTexture, ti.Left, ti.Top, ti.Width, ti.Height);
 		p_renderer->RttBind( ti.Address, ti.Pitch, ti.GetFormat(), ti.GetSize(), ti.Left, ti.Top );
+		p_renderer->SetTileOrigin( mTileSizes[ tile_idx ].left / 4.0f, mTileSizes[ tile_idx ].top / 4.0f );
 #ifndef DC_NOSHIFT
 		{
 			// Decalage de tuile : 1..10 divise, 11..15 multiplie les coordonnees

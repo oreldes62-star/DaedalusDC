@@ -256,7 +256,9 @@ void	RDP_LoadTLut( RDP_TileSize load_tlut )
 	//u32 dwTile  = ((load_tlut.cmd1 >> 24) & 0x07);
 	u32 dwLRS   = ((load_tlut.cmd1 >> 12) & 0xfff)/4;
 	//u32 dwLRT   = ((load_tlut.cmd1      ) & 0xfff)/4;
-	u32 dwCount = (dwLRS - dwULS);
+	// lrs est l'indice de la derniere couleur, comprise. Arrondi au mot : la RAM est rangee par mots inverses (sans cela,
+	// l'avant-derniere couleur de chaque palette gardait une ancienne valeur : points blancs des toits d'Hyrule)
+	u32 dwCount = (dwLRS - dwULS + 2) & ~1u;
 
 	// Format is always 16bpp - RGBA16 or IA16:
 	// I've no idea why these two are added - seems to work for 007!
@@ -266,6 +268,7 @@ void	RDP_LoadTLut( RDP_TileSize load_tlut )
 	u16 * p_source = (u16 *)&g_pu8RamBase[ g_TI.Address + dwOffset ];
 	u16 * p_dest = (u16*)&gTextureMemory[ tmem ];
 	u32 i;
+	if( tmem + dwCount * 2 > sizeof( gTextureMemory ) ) dwCount = tmem < sizeof( gTextureMemory ) ? ( sizeof( gTextureMemory ) - tmem ) / 2 : 0;
 
 	for ( i = 0; i < dwCount; i++ )
 	{
