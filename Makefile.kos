@@ -3,7 +3,7 @@ S := daedalus/Source
 C := daedcommon/Source
 SRCS := $(addprefix $S/,dcmain.cpp ConfigOptions.cpp StdAfx.cpp \
  Debug/DBGConsoleDC.cpp Debug/DaedalusAssertDC.cpp Debug/Dump.cpp \
- Core/CPU.cpp Core/DMA.cpp Core/Interrupts.cpp Core/Memory.cpp Core/PIF.cpp Core/R4300.cpp Core/R4300_Regs.cpp Core/Registers.cpp \
+ Core/CPU.cpp Core/NativeFuncs.cpp Core/DMA.cpp Core/Interrupts.cpp Core/Memory.cpp Core/PIF.cpp Core/R4300.cpp Core/R4300_Regs.cpp Core/Registers.cpp \
  Core/AudioDC.cpp Core/FlashDC.cpp Core/StateDC.cpp \
  Core/ROM.cpp Core/RomSettings.cpp Core/ROMBuffer.cpp Core/RSP.cpp Core/RSP_HLE.cpp Core/RSP_JPEG.cpp \
  Interface/RomDB.cpp Input/InputManagerDC.cpp \
@@ -27,6 +27,8 @@ $B/DaedalusDC.elf: $(OBJS)
 	kos-c++ -o $@ $(OBJS) $(LDEXTRA) $(LIBS)
 	$(KOS_SIZE) $@
 $B/$S/HLEAudio/%.o: FLAGS += -I$S/HLEAudio/compat -O3 -funroll-loops
+# fmac arrondit une fois de moins que fmul + fadd : resultats differents de la N64
+$B/$S/Core/NativeFuncs.o: FLAGS += -ffp-contract=off -O3
 $B/$S/Core/StateDC.o: FLAGS += -I$S/HLEAudio/compat
 $B/frontend/%.o: FLAGS += -Ifrontend
 $B/frontend/utils.o: frontend/utils.c

@@ -1050,6 +1050,32 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 	E( 0x4D15 );								// cmp/pl r13 : evenement en attente ?
 	E( 0x8BF5 );								// bf stub0
 
+#ifndef DC_NONATIVE
+	// Fonction du jeu refaite pour le SH4 : appel direct, puis retour a $ra
+	{
+		u32 len; NativeFn fn = Native_Find( ip, len );
+		if( fn )
+		{
+			FpuCheck( pc0, 0 );
+			Lit( (u32)fn, 1 ); E( 0x410B ); NOP();
+			E( 0x2008 );							// tst r0,r0 : 0 = laisse a l'original
+			u16 * b = sP; E( 0x8B00 );
+			Lit( pc0, 4 ); Lit( sExit[ K_INTERP ], 1 ); JMP( 1 ); NOP();
+			Patch8( b );
+			E( 0x3D08 );							// sub r0,r13
+			LDL( Off( 31 ), Bank( 31 ), 4 );
+			Lit( sIndirect, 1 ); JMP( 1 ); NOP();
+			EmitStubs(); Pool();
+			icache_flush_range( (u32)stub0, (u8 *)sP - (u8 *)stub0 );
+			e.pc = pc0; e.code = (u32)start;
+			sLastEnd = pc0 + len * 4; sLastSum = CodeSum( pc0, sLastEnd );
+			for( u32 a = pc0 & 0x1FFFFFFF; a < ( sLastEnd & 0x1FFFFFFF ); a += 1024 ) sPage[ ( a >> 12 ) & 1023 ] = 1;
+			MarkCode( pc0, sLastEnd );
+			sAny = true; sBlocks++;
+			return e.code;
+		}
+	}
+#endif
 	int n = 0;
 	bool sMask = false;		// ecriture du masque d'interruptions : traitee comme MTC0 SR
 	u32 pc = pc0;

@@ -1013,6 +1013,10 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 					gStatGfxUs = gStatWaitUs = 0;
 #if defined(DC_BENCH) || defined(DC_STAT)
 					{ extern void Dynarec_Stats(); Dynarec_Stats(); }
+#ifdef DC_NATCHK
+					{ extern void Native_Report(); static int k; if( ++k % 20 == 0 ) Native_Report(); }
+#endif
+					{ extern u32 gNatAng[2]; dbgio_printf( "[ANGLES] cache=%lu calcul=%lu\n", gNatAng[0], gNatAng[1] ); gNatAng[0] = gNatAng[1] = 0; }
 #endif
 #ifdef DC_BENCH
 					dbgio_printf( "[CHK] n=%lu acc=%08lx\n", (unsigned long)g_pu32RamBase[0x300004/4], (unsigned long)g_pu32RamBase[0x300008/4] );
@@ -1611,6 +1615,20 @@ void CPU_Step()
 //*****************************************************************************
 #ifdef DAEDALUS_DC
 #include <malloc.h>
+#ifdef DC_NATCHK
+// Execute l'original pas a pas jusqu'au retour (controle des routines natives), sans evenement
+bool CPU_StepUntil( u32 pc, u32 ra )
+{
+	const s32 c = gpFirstCPUEvent->mCount; const u32 n0 = *(u32 *)&g_qwCPR[0][C0_COUNT];
+	gpFirstCPUEvent->mCount = 0x40000000;
+	gCPUState.Delay = NO_DELAY; CPU_SetPC( pc );
+	bool ok = false;
+	for( u32 i = 0; i < 2000000 && !gCPUState.StuffToDo; i++ ) { CPU_EXECUTE_OP< false, false, false >(); if( gCPUState.CurrentPC == ra && gCPUState.Delay == NO_DELAY ) { ok = true; break; } }
+	gpFirstCPUEvent->mCount = c; *(u32 *)&g_qwCPR[0][C0_COUNT] = n0;
+	return ok;
+}
+#endif
+#include "NativeFuncs.h"
 #include "DynarecSH4.inl"
 #include "CPU_FastDC.inl"
 #endif

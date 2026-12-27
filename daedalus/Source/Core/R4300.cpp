@@ -1655,8 +1655,9 @@ void R4300_CALL_TYPE R4300_Special_DIV( R4300_CALL_SIGNATURE ) 			//DIVide
 
 	if (nDivisor)
 	{
-		g_qwMultLO._u64 = (s64)(s32)(nDividend / nDivisor);
-		g_qwMultHI._u64 = (s64)(s32)(nDividend % nDivisor);
+		const s32 q = nDividend / nDivisor;		// une seule division
+		g_qwMultLO._u64 = (s64)q;
+		g_qwMultHI._u64 = (s64)(s32)( nDividend - q * nDivisor );
 	}
 }
 
@@ -1668,8 +1669,9 @@ void R4300_CALL_TYPE R4300_Special_DIVU( R4300_CALL_SIGNATURE ) 			// DIVide Uns
 	u32 dwDivisor  = gGPR[ op_code.rt ]._u32[0];
 
 	if (dwDivisor) {
-		g_qwMultLO._u64 = (s64)(s32)(dwDividend / dwDivisor);
-		g_qwMultHI._u64 = (s64)(s32)(dwDividend % dwDivisor);
+		const u32 q = dwDividend / dwDivisor;
+		g_qwMultLO._u64 = (s64)(s32)q;
+		g_qwMultHI._u64 = (s64)(s32)( dwDividend - q * dwDivisor );
 	}
 }
 

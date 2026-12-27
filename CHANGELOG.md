@@ -1,5 +1,17 @@
 # Journal des versions
 
+## Nouveautes de la version 25 (routines natives)
+- 19 fonctions de calcul de Zelda Ocarina of Time refaites pour le SH4 : sinus,
+  cosinus, arc tangente, matrices, personnages animes, collisions au sol, voix et
+  echantillons du moteur audio. Le traducteur les reconnait a l'empreinte de leur
+  code. Aucun code de jeu n'est inclus.
+- Controle : 2,8 millions d'appels compares a l'original execute pas a pas, resultats
+  tous identiques (option de compilation DC_NATCHK).
+- Sinus et cosinus de la bibliotheque Nintendo : aussi reconnus dans Smash et Mario 64.
+- Mesures Flycast, scenes lourdes de l'intro de Zelda (VI/s sur 50) : 43 -> 50 et
+  39 -> 47 ; images affichees 5,0 -> 7,8 et 4,6 -> 6,3 par seconde ; blocages de 60 a
+  100 ms : 194 -> 120.
+
 ## Nouveautes de la version 24 (images)
 - Smash Bros. : les personnages ont leurs yeux, bouches, cheveux et logos. Le
   decalage de la fenetre de texture (SetTileSize) etait ignore pour les blocs
