@@ -1628,6 +1628,21 @@ void RomMenuDrawExtra(DCMenu* pMenu)
 		char path[0x300];
 		rom_browser.ItemPath(item, path, sizeof(path));
 		boxart_select(path);
+		for (int k = -1; k <= 1; k += 2)
+		{
+			DCMenuItem* near_item = pMenu->GetItem(pMenu->GetCurrentIndex() + k);
+			if (!near_item || near_item->GetSelectCallback() != DCFileBrowser::OnChooseFile)
+				continue;
+			rom_browser.ItemPath(near_item, path, sizeof(path));
+			boxart_prefetch(path);
+		}
+#ifdef DC_MENULOG
+		{
+			static uint64 last; uint64 now = timer_ms_gettime64();
+			if (last && now - last > 25) printf("[MENU] image de %lu ms\n", (unsigned long) (now - last));
+			last = now;
+		}
+#endif
 		boxart_draw(screen_adjustments.x1 + boxart_x * screen_adjustments.xscale,
 			screen_adjustments.y1 + boxart_y * screen_adjustments.yscale,
 			boxart_w * screen_adjustments.xscale, boxart_h * screen_adjustments.yscale,
@@ -2166,6 +2181,7 @@ int main(int argc, char** argv)
 		}
 		save_dirty = 0;
 		restore_global_settings();
+		boxart_release();	/* memoire et lecteur rendus au jeu */
 		strcpy(rom_filename, load_path);
 		rom_crc = 0;
 		load_success = false;

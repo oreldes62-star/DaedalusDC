@@ -1491,6 +1491,7 @@ inline void PVRRenderer::InitRectVertex(N64VERTEX &v, float x, float y, float tu
 
 // Assumes dwAddress has already been checked!
 // Don't inline - it's too big with the transform macros
+bool gUcodeNoNear = false;	// microcode "NoN" : pas de decoupe au plan proche
 void PVRRenderer::SetNewVertexInfo(u32 dwAddress, u32 dwV0, u32 dwNum)
 {
 #ifdef DC_GFXPROF
@@ -1566,6 +1567,9 @@ void PVRRenderer::SetNewVertexInfo(u32 dwAddress, u32 dwV0, u32 dwNum)
 			*rhw++ = w;
 		}
 	}
+	// Projection a plat (affichage tete haute) sans decoupe au plan proche : le coeur qui bat de Zelda est devant ce plan
+	if( gUcodeNoNear && mvp[0][3] == 0.0f && mvp[1][3] == 0.0f && mvp[2][3] == 0.0f )
+		for( u32 i = dwV0; i < dwV0 + dwNum; i++ ) m_fDist[i] = mvp[3][3];
 	u32 * col = &m_dwVecCol[ dwV0 ];
 	tVector2 * tex = &m_vecTexture[ dwV0 ];
 	const f32 tsx = m_fTexScaleX, tsy = m_fTexScaleY;

@@ -210,6 +210,7 @@ static u32 N_MtxFix()		// matrice flottante -> virgule fixe 16.16 (parties haute
 		o[i] = ( x & 0xFFFF0000u ) | ( y >> 16 );
 		o[i + 8] = ( x << 16 ) | ( y & 0xFFFF );
 	}
+	gGPR[2] = gGPR[5];		// renvoie l'adresse du resultat (le jeu s'en sert)
 	return 135;
 }
 static u32 N_VecS2F()
@@ -561,6 +562,14 @@ static u32 Checked( int i )
 	for( u32 k = sNLog; k--; ) RW( sLog[k].a ) = sLog[k].old;
 	memcpy( &gGPR, &g0, sizeof( g0 ) ); memcpy( &g_qwCPR[1], &c0, sizeof( c0 ) );
 	if( !n || sNLog >= 4096 ) { sChkSkip[i]++; return 0; }
+	static u32 nsnap[24], cnt[24], sSum[512]; const u32 sp = g0[29]._u32[0];
+	const bool snap = nsnap[i] < 10 || ++cnt[i] % 20000 == 0;
+	if( snap ) for( u32 pg = 0; pg < gRamSize >> 14; pg++ )
+	{
+		const u32 * m = (const u32 *)g_pu8RamBase; u32 t = 0;
+		for( u32 q = pg * 4096; q < ( pg + 1 ) * 4096; q++ ) { const u32 ad = 0x80000000u + q * 4; if( !( ad + 1024 >= sp && ad < sp + 16 ) ) t += m[q]; }
+		sSum[pg] = t;
+	}
 	busy = true;
 	const bool done = CPU_StepUntil( sChkPc[i], g0[31]._u32[0] );
 	busy = false;
@@ -569,6 +578,32 @@ static u32 Checked( int i )
 	for( u32 k = 0; k < sNLog; k++ ) if( RW( sLog[k].a ) != sLog[k].val ) { bad = true; ba = sLog[k].a; bv = sLog[k].val; bo = RW( ba ); break; }
 	if( !bad && kNat[i].ret == 1 && gGPR[2]._u32[0] != g1[2]._u32[0] ) { bad = true; ba = 2; bv = g1[2]._u32[0]; bo = gGPR[2]._u32[0]; }
 	if( !bad && kNat[i].ret == 2 && g_qwCPR[1][0]._u32[0] != c1[0]._u32[0] ) { bad = true; ba = 3; bv = c1[0]._u32[0]; bo = g_qwCPR[1][0]._u32[0]; }
+	// Valeur renvoyee non declaree : v0 ou f0 modifie par l'original, autrement que par la version native
+	{
+		static u32 nv[24], nf[24], arg[24];
+		if( kNat[i].ret != 1 && gGPR[2]._u32[0] != g1[2]._u32[0] )
+		{
+			nv[i]++; const u32 v = gGPR[2]._u32[0];
+			for( int q = 4; q < 8; q++ ) if( v == g0[q]._u32[0] && v ) { arg[i]++; if( nv[i] < 4 ) dbgio_printf( "NATRET %s v0=%08lx = a%d\n", kNat[i].name, v, q - 4 ); }
+			if( nv[i] == 200 ) dbgio_printf( "NATRET %s v0 different 200 fois, dont argument %lu\n", kNat[i].name, arg[i] );
+		}
+		if( kNat[i].ret != 2 && g_qwCPR[1][0]._u32[0] != c1[0]._u32[0] && ++nf[i] == 1 ) dbgio_printf( "NATRET %s f0 modifie\n", kNat[i].name );
+	}
+	if( snap )		// ecritures de l'original oubliees par la version native ?
+	{
+		nsnap[i]++;
+		for( u32 k = 0; k < sNLog; k++ )
+		{
+			const u32 ad = sLog[k].a & ~3u; bool dup = false; for( u32 q = 0; q < k; q++ ) if( ( sLog[q].a & ~3u ) == ad ) { dup = true; break; }
+			if( !dup && !( ad + 1024 >= sp && ad < sp + 16 ) ) sSum[ ( ad & 0x7FFFFF ) >> 14 ] += RW( ad ) - sLog[k].old;
+		}
+		const u32 * m = (const u32 *)g_pu8RamBase;
+		for( u32 pg = 0; pg < gRamSize >> 14; pg++ )
+		{
+			u32 t = 0; for( u32 q = pg * 4096; q < ( pg + 1 ) * 4096; q++ ) { const u32 ad = 0x80000000u + q * 4; if( !( ad + 1024 >= sp && ad < sp + 16 ) ) t += m[q]; }
+			if( t != sSum[pg] ) dbgio_printf( "NATMEM %s page %08lx (sp %08lx)\n", kNat[i].name, 0x80000000u + ( pg << 14 ), sp );
+		}
+	}
 	if( bad ) { if( sChkBad[i]++ < 6 ) dbgio_printf( "NATBAD %s a=%08lx natif=%08lx original=%08lx f12=%08lx\n", kNat[i].name, ba, bv, bo, c0[12]._u32[0] ); }
 	else sChkOk[i]++;
 	return n;

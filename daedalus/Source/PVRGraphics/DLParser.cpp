@@ -1518,6 +1518,7 @@ static void	DLParser_InitMicrocode( const OSTask * pTask )
 	if ( strcmp( str, gLastMicrocodeString ) != 0 )
 	{
 		// F3DEX2 version "x.xxH" : G_SPECIAL_1 (0xD5) recombine les matrices (cf. GLideN64)
+		{ extern bool gUcodeNoNear; gUcodeNoNear = strstr( str, ".NoN" ) != NULL; }
 		{ const CHAR * v = strstr( str, " 2.0" ); gUcodeCombineMtx = v && v[4] && v[5] == 'H'; }
 		u32 size = pTask->t.ucode_data_size;
 		base = (u32)pTask->t.ucode & 0x1fffffff;
