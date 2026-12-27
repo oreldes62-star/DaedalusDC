@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <algorithm>
 
 #include "Base/Types.h"
+#include "HalfRate.h"
 
 
 #include "Utility/MathUtil.h"
@@ -243,7 +244,16 @@ void AudioHLEState::Resample(u8 flags, u32 pitch, u32 address) {
   const s16 *p = lin + (srcPtr & 1);
   const s16 *p0 = p;
   out += OutBuffer / 4;
-  for (; n; n--) {
+  if (gAudioHalf)
+    for (; n; n--) {
+      s32 a = p[0];
+      a += ((p[1] - a) * (s32)(accumulator >> 2)) >> 14;
+      accumulator += pitch * 2;
+      p += accumulator >> 16;
+      accumulator = (u16)accumulator;
+      *out++ = (a << 16) | (u16)a;
+    }
+  else for (; n; n--) {
     s32 a = p[0];
     a += ((p[1] - a) * (s32)(accumulator >> 2)) >> 14;
     accumulator += pitch;
@@ -681,6 +691,20 @@ void AudioHLEState::Interleave(u16 outaddr, u16 laddr, u16 raddr, u16 count) {
   const u16 *inr = (const u16 *)(Buffer + raddr);
   const u16 *inl = (const u16 *)(Buffer + laddr);
 
+  // Demi-cadence : l'echantillon intermediaire est la moyenne de ses voisins
+  static s32 pl = 0, pr = 0;
+  if (gAudioHalf) {
+    const s32 *wr = (const s32 *)inr, *wl = (const s32 *)inl;
+    for (u32 x = (count >> 2); x != 0; x--) {
+      const s32 r = *wr++ >> 16, l = *wl++ >> 16;
+      *out++ = (u32)((r + pr) >> 1) << 16 | (u16)((l + pl) >> 1);
+      *out++ = (u32)r << 16 | (u16)l;
+      pr = r; pl = l;
+    }
+    return;
+  }
+  if (count >= 4) { pr = (s16)inr[(count >> 1) - 2]; pl = (s16)inl[(count >> 1) - 2]; }
+
   for (u32 x = (count >> 2); x != 0; x--) {
     const u16 right = *inr++;
     const u16 left = *inl++;
@@ -702,6 +726,12 @@ void AudioHLEState::Mixer(u16 dmemout, u16 dmemin, s32 gain, u16 count) {
   s16 *out = (s16 *)(Buffer + dmemout);
 
   if (!gain) return;
+  if (gAudioHalf && !((dmemin | dmemout | count) & 3)) {
+    const s32 *wi = (const s32 *)in; u32 *wo = (u32 *)out;
+    const s32 g2 = gain * 2;
+    for (u32 x = count >> 2; x != 0; x--) { *wo = HalfAdd((s32)*wo, HalfMul(*wi++, g2)); wo++; }
+    return;
+  }
   for (u32 x = count >> 1; x != 0; x--) {
     s32 t = *out + ((*in++ * gain) >> 15);
     if (__builtin_expect((s16)t != t, 0)) t = t < 0 ? -32768 : 32767;

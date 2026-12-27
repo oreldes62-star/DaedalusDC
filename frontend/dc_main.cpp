@@ -110,7 +110,7 @@ void ShowSplash(const char* filename, uint16 duration, uint16 fade_duration, voi
 #define SETTINGS_VERSION 1
 #define SETTINGS_FILE "daed64.cfg"
 
-extern bool gAudioEco, gAudioLag;
+extern bool gAudioEco, gAudioLag, gAudioHalf;
 extern bool gFrontBigSnd;
 extern bool gJitSafe;
 struct SDaedalusSettings
@@ -479,8 +479,8 @@ bool Front_SkipFrame()
 	{
 		static uint32 late = 0, ok = 0;
 		const uint32 vi = Core_VIPeriodUs();
-		if (gFrontLagUs > vi * 2) { ok = 0; if (++late > 6) gAudioLag = true; }
-		else if (gFrontLagUs < vi / 2) { late = 0; if (++ok > 20) gAudioLag = false; }
+		if (gFrontLagUs > vi * 2) { ok = 0; if (++late > 6) gAudioLag = true; if (late > 24) gAudioHalf = true; }
+		else if (gFrontLagUs < vi / 2) { late = 0; if (++ok > 20) gAudioLag = gAudioHalf = false; }
 	}
 #endif
 	if (gFrontSkip == 2 || gFrontSkip == 3)

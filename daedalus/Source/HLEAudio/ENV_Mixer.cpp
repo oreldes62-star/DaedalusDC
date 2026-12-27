@@ -1,3 +1,4 @@
+#include "HalfRate.h"
 #include "Base/Types.h"
 
 
@@ -70,6 +71,7 @@ static inline s32 Sat16(s32 t) { if (__builtin_expect((s16)t != t, 0)) t = t < 0
 // (x * v) >> 16 avec x sur 16 bits, deja cadre a gauche : mot haut du produit 64 bits (dmuls.l), sans decalage ni extension
 static inline s32 MulHi(s32 x16, s32 v) { return (s32)(((s64)x16 * v) >> 32); }
 
+bool gAudioHalf = false;	// calcul du son a demi-cadence (HalfRate.h)
 bool gAudioLag = false;	// son allege automatiquement tant que l'emulation est en retard
 bool gAudioEco = false;	// son economique : pas d'envoi vers la reverberation
 
@@ -111,6 +113,30 @@ static void EnvMix2Loop(s16 *buffs3, s16 *bufft6, s16 *bufft7, s16 *buffs0, s16 
     buffs1 += adder;
     buffs3 += adder;
     count -= adder;
+    env[0] = Sample_Mask(env[0] + gEnv_s5);
+    env[1] = Sample_Mask(env[1] + gEnv_s5);
+    env[2] = Sample_Mask(env[2] + gEnv_s6);
+    env[3] = Sample_Mask(env[3] + gEnv_s6);
+    env[4] = Sample_Mask(env[4] + gEnv_t3);
+    env[5] = Sample_Mask(env[5] + gEnv_t3);
+  }
+}
+
+// Voies directes seules, un echantillon sur deux
+static void EnvMix2Half(s32 *in, u32 *l, u32 *r, s32 count, u32 adder, int groups, bool x0, bool x1) {
+  const int skip = (int)(adder >> 1) - groups * 4;
+  for (; count > 0; count -= adder) {
+    for (int g = 0; g < groups; g++) {
+      s32 ea = env[g], eb = env[2 + g];
+      const s32 m0 = x0 ? -1 : 0, m1 = x1 ? -1 : 0;
+      for (int k = 4; k; k--) {
+        const s32 w = *in++;
+        const s32 a = HalfMul(w, ea) ^ m0, b = HalfMul(w, eb) ^ m1;
+        *l = HalfAdd((s32)*l, a); l++;
+        *r = HalfAdd((s32)*r, b); r++;
+      }
+    }
+    in += skip; l += skip; r += skip;
     env[0] = Sample_Mask(env[0] + gEnv_s5);
     env[1] = Sample_Mask(env[1] + gEnv_s5);
     env[2] = Sample_Mask(env[2] + gEnv_s6);
@@ -180,7 +206,9 @@ void ENVMIXER2(AudioHLECommand command) {
     return;
 
   const int sel = (swap01 ? 16 : 0) | (v2[0] ? 8 : 0) | (v2[1] ? 4 : 0) | (v2[2] ? 2 : 0) | (v2[3] ? 1 : 0);
-  if (gAudioEco || gAudioLag)
+  if (gAudioHalf)
+    EnvMix2Half((s32 *)buffs3, (u32 *)bufft6, (u32 *)bufft7, count, adder, groups, v2[0] != 0, v2[1] != 0);
+  else if (gAudioEco || gAudioLag)
     gEnvMix2FnNW[(v2[0] ? 2 : 0) | (v2[1] ? 1 : 0)](buffs3, bufft6, bufft7, buffs0, buffs1, count, adder, groups);
   else
     gEnvMix2Fn[sel](buffs3, bufft6, bufft7, buffs0, buffs1, count, adder, groups);
