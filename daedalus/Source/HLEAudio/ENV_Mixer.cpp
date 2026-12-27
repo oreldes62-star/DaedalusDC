@@ -65,7 +65,10 @@ void ENVMIXER_GE(AudioHLECommand command [[maybe_unused]]) {
 //*****************************************************************************
 // Boucle d'ENVMIXER2 specialisee (DC)
 //*****************************************************************************
-static inline s16 Sat16(s32 t) { return (s16)(t > 32767 ? 32767 : t < -32768 ? -32768 : t); }
+// Le cas courant (pas de saturation) ne prend aucun saut
+static inline s32 Sat16(s32 t) { if (__builtin_expect((s16)t != t, 0)) t = t < 0 ? -32768 : 32767; return t; }
+// (x * v) >> 16 avec x sur 16 bits, deja cadre a gauche : mot haut du produit 64 bits (dmuls.l), sans decalage ni extension
+static inline s32 MulHi(s32 x16, s32 v) { return (s32)(((s64)x16 * v) >> 32); }
 
 bool gAudioLag = false;	// son allege automatiquement tant que l'emulation est en retard
 bool gAudioEco = false;	// son economique : pas d'envoi vers la reverberation
@@ -80,19 +83,19 @@ static void EnvMix2Loop(s16 *buffs3, s16 *bufft6, s16 *bufft7, s16 *buffs0, s16 
       s16 *p0 = buffs0 + g * 8, *p1 = buffs1 + g * 8;
 #define EM2_STEP(k)                                                      \
       {                                                                  \
-        const s32 in = p3[k];                                            \
-        const s32 v9 = (s16)((in * ea) >> 16) ^ X0;                      \
-        const s32 v10 = (s16)((in * eb) >> 16) ^ X1;                     \
-        const s32 w9 = (s16)(((s32)(s16)v9 * ec) >> 16) ^ X2;            \
-        const s32 w10 = (s16)(((s32)(s16)v10 * ec) >> 16) ^ X3;          \
-        p6[k] = Sat16(p6[k] + (s16)v9);                                  \
-        p7[k] = Sat16(p7[k] + (s16)v10);                                 \
+        const s32 in = (s32)p3[k] << 16;                                 \
+        const s32 v9 = MulHi(in, ea) ^ X0;                               \
+        const s32 v10 = MulHi(in, eb) ^ X1;                              \
+        const s32 w9 = NW ? 0 : MulHi(v9 << 16, ec) ^ X2;                \
+        const s32 w10 = NW ? 0 : MulHi(v10 << 16, ec) ^ X3;              \
+        p6[k] = Sat16(p6[k] + v9);                                  \
+        p7[k] = Sat16(p7[k] + v10);                                 \
         if (NW) {} else if (!SW) {                                       \
-          p0[k] = Sat16(p0[k] + (s16)w9);                                \
-          p1[k] = Sat16(p1[k] + (s16)w10);                               \
+          p0[k] = Sat16(p0[k] + w9);                                \
+          p1[k] = Sat16(p1[k] + w10);                               \
         } else {                                                         \
-          p0[k] = Sat16(p0[k] + (s16)w10);                               \
-          p1[k] = Sat16(p1[k] + (s16)w9);                                \
+          p0[k] = Sat16(p0[k] + w10);                               \
+          p1[k] = Sat16(p1[k] + w9);                                \
         }                                                                \
       }
       for (int pr = 0; pr < 4; pr++) {
