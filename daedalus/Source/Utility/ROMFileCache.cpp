@@ -21,6 +21,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <malloc.h>
 #include <new>
 #include "ROMFileCache.h"
+#ifdef DC_STAT
+#include <arch/timer.h>
+#endif
 
 #include "ROMFile.h"
 
@@ -220,6 +223,9 @@ ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
 		// Lecture anticipee longue seulement si la lecture suit la precedente
 		// (chargement d'un decor) ; un acces isole lit peu, le jeu attend moins
 		static u32 sNextSeq = ~0u;
+#ifdef DC_STAT
+		extern u32 gHang[]; struct T { u64 t; T() : t( timer_us_gettime64() ) {} ~T() { gHang[ 6 ] += u32( timer_us_gettime64() - t ); gHang[ 7 ]++; } } t_;
+#endif
 		const u32 ahead = ( chunk_map_idx == sNextSeq ) ? READ_AHEAD : 2;
 		u32 count = 1;
 		while( count < ahead && chunk_map_idx + count < mChunkMapEntries

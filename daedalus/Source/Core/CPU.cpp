@@ -174,6 +174,9 @@ static f32			gCurrentRate( 0.0f );
 static u32			gVerticalInterrupts( 0 );
 f32					gStatVIs( 0.0f );
 extern u32			gStatGfxUs, gStatWaitUs;
+#ifdef DC_STAT
+extern u32			gHang[];
+#endif
 f32					gStatFPS( 0.0f );
 static f32			gTvRefreshFrequency( 1.0f / 60.0f );
 static u32			VI_INTR_CYCLES( 625000 );
@@ -940,6 +943,22 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 			CPU_AddEvent(VI_INTR_CYCLES, CPU_EVENT_VBL);
 
 			gVerticalInterrupts++;
+#ifdef DC_STAT
+			{
+				static u64 t0 = 0; static u32 g0, a0, w0; u64 t = timer_us_gettime64(); extern u32 gStatAudUs;
+				u32 g = gStatGfxUs - ( gStatGfxUs >= g0 ? g0 : 0 ), a = gStatAudUs - ( gStatAudUs >= a0 ? a0 : 0 ), w = gStatWaitUs - ( gStatWaitUs >= w0 ? w0 : 0 );
+				if( t0 && t - t0 > 60000 )
+					dbgio_printf( "[GELE] vi=%lu %lums : trad %lu (%lu blocs) retraits %lu (%lu) verif %lu rom %lu (%lu) gfx %lu dont attente %lu son %lu\n", gVerticalInterrupts, u32( t - t0 ) / 1000,
+						gHang[0] / 1000, gHang[1], gHang[2] / 1000, gHang[3], gHang[4] / 1000, gHang[6] / 1000, gHang[7], g / 1000, w / 1000, a / 1000 );
+#ifdef DC_HASH
+				if( gVerticalInterrupts % DC_HASH == 0 ) { u32 h = 0, q = 0; const u32 * m = g_pu32RamBase; for( u32 i = 0; i < 0x100000; i++ ) { h = ( ( h << 5 ) | ( h >> 27 ) ) ^ m[i]; } for( u32 i = 1; i < 32; i++ ) q = q * 33 + gGPR[i]._u32[0] + 7 * gGPR[i]._u32[1]; dbgio_printf( "[HASH] %lu %08lx %08lx cnt=%08lx\n", gVerticalInterrupts, h, q, g_qwCPR[0][C0_COUNT]._u32[0] ); }
+#endif
+#ifdef DC_VILOG
+				{ extern u32 gJitOps, gRDPFrame; static u32 o0; if( gVerticalInterrupts >= DC_VILOG && gVerticalInterrupts < DC_VILOG + 40 ) dbgio_printf( "[VI] %lu ms=%lu ops=%luk dl=%lu gfx=%lu son=%lu pc=%08lx ra=%08lx\n", gVerticalInterrupts, u32( t - t0 ) / 1000, ( gJitOps - o0 ) / 1000, gRDPFrame, g / 1000, a / 1000, gCPUState.CurrentPC, gGPR[31]._u32[0] ); o0 = gJitOps; }
+#endif
+				memset( gHang, 0, sizeof( u32 ) * 12 ); g0 = gStatGfxUs; a0 = gStatAudUs; w0 = gStatWaitUs; t0 = timer_us_gettime64();
+			}
+#endif
 #ifdef DAEDALUS_DC
 			// Limiteur : ne pas depasser 50/60 Hz quand la machine est en avance.
 			// Le retard sert au saut d'images automatique.

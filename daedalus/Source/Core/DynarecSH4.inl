@@ -15,13 +15,21 @@
 void DblCheck( u32 op );
 #endif
 
+// Mouchard des blocages (DC_STAT) : temps passe dans chaque tache depuis la derniere trame
+#ifdef DC_STAT
+u32 gHang[ 12 ];		// 0 traduction us, 1 blocs, 2 retraits us, 3 appels, 4 verif us, 5 rom us, 6 segments, 7 dma ko
+struct SHang { u64 t; int k; SHang( int k_ ) : t( timer_us_gettime64() ), k( k_ ) {} ~SHang() { gHang[ k ] += u32( timer_us_gettime64() - t ); gHang[ k + 1 ]++; } };
+#define HANG( k ) SHang hang_( k )
+#else
+#define HANG( k )
+#endif
 namespace SH4
 {
 enum { JIT_BYTES = 2560 * 1024, JIT_HASH = 16384, JIT_MAXOPS = 40 };
 enum EKind { K_INTERP = 0, K_EVENT = 1, K_LINK = 2, K_MISS = 3 };
 enum EHi { HI_MEM = 0, HI_SIGN = 1, HI_ZERO = 2, HI_OK = 3 };	// OK : deja ecrit et extension de signe connue
 
-struct SEntry { u32 pc; u32 code; };		// code == 1 : a interpreter
+struct SEntry { u32 pc; u32 code; };		// code == 1 : a interpreter (dans sTable, pc | 2 : la recherche native l'ignore)
 struct SRet { u32 pc; s32 count; u32 kind; u32 * link; };
 
 static u8 *		sBuf = NULL;
@@ -48,6 +56,14 @@ static SExt	sAllExt[ 16384 ];
 static u32	sLastEnd = 0, sLastSum = 0;
 static inline u32 CodeSum( u32 a, u32 b ) { u32 h = 0x9e3779b9; for( u32 p = a & 0x7ffffc; p < ( b & 0x7ffffc ) && p < 0x800000; p += 4 ) h = ( ( h << 5 ) | ( h >> 27 ) ) ^ g_pu32RamBase[ p >> 2 ]; return h; }		// tous les blocs : sTable n'en est que le cache direct
 static u32		sNAll = 0;
+// Blocs de chaque page de 4 Ko (chaines d'indices de sAll) : les retirer sans parcourir toutes les tables. A chaque scene, Zelda signale son
+// nouveau code par lignes de 32 octets : 578 parcours complets de suite, soit 0,6 s d'arret.
+static u16		sPageHead[ 1024 ], sPageNext[ 16384 ];
+static inline void PageAdd( u32 k )
+{
+	const u32 p = ( sAll[k].pc & 0x1FFFFFFF ) >> 12;
+	if( p < 1024 ) { sPageNext[k] = sPageHead[p]; sPageHead[p] = u16( k ); }
+}
 static bool		sAny = false;
 static u32 *	sLastLink = NULL;
 static u32		sExit[4], sIndirect;
@@ -126,13 +142,14 @@ static inline int SR( int i )	{ return i < 4 ? 4 + i : 14; }	// case -> registre
 static inline int RS( int r )	{ return r == 14 ? 4 : r - 4; }	// registre SH4 -> case
 static u32	sDirty;							// mot bas pas encore ecrit en memoire (ecriture differee)
 static int	sFSlot[8], sFAge[8];			// fr4-fr11
+static u32	sFDirty;						// registre flottant pas encore ecrit en memoire
 static u8	sHi[32], sVer[32], sKnown[32];
 static u32	sConst[32];
 static bool	sFpuOk;
 static u32	sPin;
 static u32	sFpuBits;
 
-struct SStub { u16 * at; u32 pc; int n; u8 hi[32]; u32 dirty; int slot[NSLOT]; u32 link; };
+struct SStub { u16 * at; u32 pc; int n; u8 hi[32]; u32 dirty; int slot[NSLOT]; u32 link; u32 fdirty; int fslot[8]; };
 static SStub	sStub[ 64 ];
 static int		sNStub;
 
@@ -171,8 +188,11 @@ static void Set( int m, int reg, int hi )
 	sSlot[ RS( reg ) ] = m; sHi[m] = hi; sVer[m] = 0; sKnown[m] = 0;
 	sDirty |= 1 << RS( reg );					// ecrit plus tard (sortie, eviction)
 }
+static void FStoreMem( int f, int fr )	{ MOVI( f * 8 - 128, 0 ); E( 0xF007 | NM( 14, fr ) ); }		// (r0 perdu)
+static void FFlushAll( u32 dirty, const int * slot )	{ for( int i = 0; i < 8; i++ ) if( dirty & ( 1 << i ) ) FStoreMem( slot[i], 4 + i ); }
 static void FlushLow()
 {
+	FFlushAll( sFDirty, sFSlot ); sFDirty = 0;
 	for( int i = 0; i < NSLOT; i++ )
 		if( sDirty & ( 1 << i ) ) STL( SR( i ), Off( sSlot[i] ), Bank( sSlot[i] ) );
 	sDirty = 0;
@@ -214,7 +234,7 @@ static void LoadHi( int m, int n )		// mot haut -> r_n (r1 a r3)
 }
 static void Forget()
 {
-	sDirty = 0;
+	sDirty = 0; sFDirty = 0;
 	for( int i = 0; i < NSLOT; i++ ) sSlot[i] = -1;
 	for( int i = 0; i < 8; i++ ) sFSlot[i] = -1;
 }
@@ -230,6 +250,7 @@ static int FAlloc()
 		if( sFSlot[i] < 0 ) { best = i; break; }
 		if( best < 0 || sFAge[i] < sFAge[best] ) best = i;
 	}
+	if( sFDirty & ( 1 << best ) ) { FStoreMem( sFSlot[best], 4 + best ); sFDirty &= ~( 1 << best ); }
 	sFSlot[best] = -1; sFAge[best] = ++sTick; sFPin |= 1 << best;
 	return best;
 }
@@ -243,13 +264,12 @@ static int FGet( int f )
 	E( 0xF006 | NM( 4 + s, 14 ) );
 	return 4 + s;
 }
-static void FDrop( int f )	{ for( int i = 0; i < 8; i++ ) if( sFSlot[i] == f ) sFSlot[i] = -1; }
+static void FDrop( int f )	{ for( int i = 0; i < 8; i++ ) if( sFSlot[i] == f ) { sFSlot[i] = -1; sFDirty &= ~( 1 << i ); } }
+static void FSync( int f )	{ for( int i = 0; i < 8; i++ ) if( sFSlot[i] == f && ( sFDirty & ( 1 << i ) ) ) { FStoreMem( f, 4 + i ); sFDirty &= ~( 1 << i ); } }
 static void FSet( int f, int fr )
 {
 	FDrop( f );
-	sFSlot[ fr - 4 ] = f;
-	MOVI( f * 8 - 128, 0 );
-	E( 0xF007 | NM( 14, fr ) );
+	sFSlot[ fr - 4 ] = f; sFDirty |= 1 << ( fr - 4 );		// ecrit plus tard (sortie, eviction)
 }
 
 //--- sorties -----------------------------------------------------------------------
@@ -258,7 +278,7 @@ static void SlowUnlessT( u32 pc, int n )
 {
 	E( 0x8901 );								// bt +1 instruction apres le nop
 	SStub & s = sStub[ sNStub++ ];
-	s.at = sP; s.pc = pc; s.n = n; memcpy( s.hi, sHi, 32 ); s.dirty = sDirty; memcpy( s.slot, sSlot, sizeof( sSlot ) ); s.link = 0;
+	s.at = sP; s.pc = pc; s.n = n; memcpy( s.hi, sHi, 32 ); s.dirty = sDirty; memcpy( s.slot, sSlot, sizeof( sSlot ) ); s.fdirty = sFDirty; memcpy( s.fslot, sFSlot, sizeof( sFSlot ) ); s.link = 0;
 	E( 0xA000 ); NOP();
 }
 // Sortie laterale liee (branche prise au milieu d'un bloc etendu) : saute si T == t ;
@@ -267,7 +287,7 @@ static void SideExit( u32 target, int n, bool t )
 {
 	E( t ? 0x8B01 : 0x8901 );
 	SStub & s = sStub[ sNStub++ ];
-	s.at = sP; s.pc = target; s.n = n; memcpy( s.hi, sHi, 32 ); s.dirty = sDirty; memcpy( s.slot, sSlot, sizeof( sSlot ) ); s.link = 1;
+	s.at = sP; s.pc = target; s.n = n; memcpy( s.hi, sHi, 32 ); s.dirty = sDirty; memcpy( s.slot, sSlot, sizeof( sSlot ) ); s.fdirty = sFDirty; memcpy( s.fslot, sFSlot, sizeof( sFSlot ) ); s.link = 1;
 	E( 0xA000 ); NOP();
 }
 static void ExitLink( u32 pc, int n );
@@ -279,6 +299,7 @@ static void EmitStubs()
 		SStub & s = sStub[i];
 		Patch12( s.at );
 		for( int i = 0; i < NSLOT; i++ ) if( s.dirty & ( 1 << i ) ) STL( SR( i ), Off( s.slot[i] ), Bank( s.slot[i] ) );
+		FFlushAll( s.fdirty, s.fslot );
 		FlushHiAll( s.hi, false );
 		if( s.link ) { ExitLink( s.pc, s.n ); continue; }
 		Lit( s.pc, 4 );
@@ -291,12 +312,9 @@ static void EmitStubs()
 static void ExitLink( u32 pc, int n )
 {
 	if( (u32)sP & 2 ) NOP();
-	// mova @(8,pc) -> donnees 12 octets plus loin
-	E( 0xC702 );								// mova : r0 = &lien
-	E( 0x6102 );								// mov.l @r0,r1
-	E( 0x5401 );								// mov.l @(4,r0),r4
-	JMP( 1 );
-	ADDI( -n, 13 );
+	E( 0xD101 );								// mov.l @(4,pc),r1 : cible
+	E( 0x410B );								// jsr @r1 : pr = &lien (lu par la sortie K_LINK tant que rien n'est lie)
+	E( 0x7D00 | ( -n & 255 ) );					// add #-n,r13
 	NOP();
 	u32 * d = (u32 *)sP;
 	d[0] = sExit[ K_LINK ]; d[1] = pc;
@@ -309,6 +327,7 @@ static void ExitLink( u32 pc, int n )
 #define iRD ( ( op >> 11 ) & 31 )
 #define iSA ( ( op >> 6 ) & 31 )
 #define iIMM ( (s32)(s16)op )
+enum { ADR_MI_MASK = 0xA430000Cu };
 
 static bool IsBranch( u32 op )
 {
@@ -334,6 +353,7 @@ static int Class( u32 op )
 	case 32: case 33: case 35: case 36: case 37: case 40: case 41: case 43: case 55: case 63:
 	case 49: case 57: return 1;
 	case 24: case 25: return 2;
+	case 34: case 38: case 42: case 46: return 1;	// LWL LWR SWL SWR : adresse verifiee puis gestionnaire d'origine
 	case 47: return ( iRT & 3 ) ? 1 : 0;		// CACHE : seules les operations cache I comptent
 	case 16: return iRS == 0 && iRD != C0_COUNT && iRD != C0_RAND ? 2 : 0;	// MFC0
 	case 53: case 61: return ( sFpuBits & 4 ) ? 0 : 1;
@@ -369,7 +389,7 @@ static int Dest( u32 op )	// registre entier ecrit (0 : aucun)
 {
 	u32 o = op >> 26;
 	if( o == 0 ) return ( ( op & 63 ) >= 24 && ( op & 63 ) <= 31 ) || ( op & 63 ) == 17 || ( op & 63 ) == 19 ? 0 : iRD;
-	if( ( o >= 8 && o <= 15 ) || o == 24 || o == 25 || ( o >= 32 && o <= 37 ) || o == 55 ) return iRT;
+	if( ( o >= 8 && o <= 15 ) || o == 24 || o == 25 || ( o >= 32 && o <= 38 ) || o == 55 ) return iRT;
 	if( ( o == 17 && iRS <= 2 ) || ( o == 16 && iRS == 0 ) ) return iRT;
 	return 0;
 }
@@ -383,9 +403,8 @@ static bool Reads( u32 op, int m )
 static void FpuCheck( u32 pc, int n )
 {
 	if( sFpuOk ) return;
-	Lit( (u32)&g_qwCPR[0][C0_SR]._u32[0], 1 );
-	E( 0x6012 );								// mov.l @r1,r0
-	E( 0x4029 ); E( 0x4019 );					// shlr16 ; shlr8
+	Lit( (u32)&g_qwCPR[0][C0_SR]._u32[0] + 3, 1 );
+	E( 0x6010 );								// mov.b @r1,r0 (octet haut de SR)
 	E( 0xC924 );								// and #0x24,r0
 	E( 0x8800 | ( 0x20 | sFpuBits ) );			// cmp/eq
 	SlowUnlessT( pc, n );
@@ -407,9 +426,8 @@ static void Addr( u32 op, u32 pc, int n )
 	bool ok = sKnown[b] ? ( sConst[b] + iIMM - 0x80000000u ) < gRamSize : sVer[b] != 0;
 	if( !ok )
 	{
-		Lit( 0x80000000, 1 ); ADD( 0, 1 );
-		Lit( ~( gRamSize - 1 ), 2 );
-		E( 0x2008 | NM( 1, 2 ) );				// tst r2,r1
+		Lit( 0x80000000u - gRamSize, 1 );		// bits 30 a 22 (23) nuls : RAM en KSEG0 (0x00000000 en est le miroir : r12 + adresse)
+		E( 0x2008 | NM( 0, 1 ) );				// tst r1,r0
 		SlowUnlessT( pc, n );
 		if( !sKnown[b] ) sVer[b] = 1;
 	}
@@ -483,6 +501,7 @@ static void SetC()		// bit C de FCR31 := r2 (0/1)
 // Double N64 (FR=0 : mot bas dans f, mot haut dans f+1) <-> DR du SH4 (FRpair = haut, FRimpair = bas)
 static void DLoad( int f, int dr )
 {
+	FSync( f ); FSync( f + 1 );
 	MOVI( ( f + 1 ) * 8 - 128, 0 ); E( 0xF006 | NM( dr, 14 ) );
 	MOVI( f * 8 - 128, 0 ); E( 0xF006 | NM( dr + 1, 14 ) );
 }
@@ -674,7 +693,11 @@ static void Op( u32 op, u32 pc, int n )
 
 	case 32: case 36:	{ Addr( op, pc, n ); int d = New(); E( 0xCA03 ); E( 0x000C | NM( d, 12 ) ); if( ( op >> 26 ) == 36 ) E( 0x600C | NM( d, d ) ); Set( rt, d, ( op >> 26 ) == 36 ? HI_ZERO : HI_SIGN ); } return;
 	case 33: case 37:	{ Addr( op, pc, n ); int d = New(); E( 0xCA02 ); E( 0x000D | NM( d, 12 ) ); if( ( op >> 26 ) == 37 ) E( 0x600D | NM( d, d ) ); Set( rt, d, ( op >> 26 ) == 37 ? HI_ZERO : HI_SIGN ); } return;
-	case 35:	{ Addr( op, pc, n ); int d = New(); E( 0x000E | NM( d, 12 ) ); Set( rt, d, HI_SIGN ); } return;
+	case 34: case 38: case 42: case 46:	Addr( op, pc, n ); CallHandler( op ); return;
+	case 35:
+		if( sKnown[rs] && sConst[rs] + iIMM == ADR_MI_MASK )		// masque d'interruptions (lu par chaque osDisableInt)
+		{ Lit( (u32)g_pMemoryBuffers[ MEM_MI_REG ] + 12, 1 ); int d = New(); E( 0x6002 | NM( d, 1 ) ); Set( rt, d, HI_SIGN ); return; }
+		{ Addr( op, pc, n ); int d = New(); E( 0x000E | NM( d, 12 ) ); Set( rt, d, HI_SIGN ); } return;
 	case 55:
 		{
 			Addr( op, pc, n ); E( 0x000E | NM( 3, 12 ) ); ADDI( 4, 0 ); int d = New(); E( 0x000E | NM( d, 12 ) );
@@ -686,7 +709,7 @@ static void Op( u32 op, u32 pc, int n )
 	case 43:	{ int v = Get( rt ); Addr( op, pc, n ); E( 0x0006 | NM( 12, v ) ); } return;
 	case 63:	{ LoadHi( rt, 3 ); int v = Get( rt ); Addr( op, pc, n ); E( 0x0006 | NM( 12, 3 ) ); ADDI( 4, 0 ); E( 0x0006 | NM( 12, v ) ); } return;
 
-	case 49:	{ Addr( op, pc, n ); int s = 4 + FAlloc(); E( 0xF006 | NM( s, 12 ) ); FSet( rt, s ); } return;
+	case 49:	{ int s = 4 + FAlloc(); Addr( op, pc, n ); E( 0xF006 | NM( s, 12 ) ); FSet( rt, s ); } return;
 	case 57:
 		{
 			int s = FGet( rt );
@@ -695,8 +718,8 @@ static void Op( u32 op, u32 pc, int n )
 		return;
 	case 53:	// LDC1, FR=0 : mot haut dans ft+1
 		{
+			int s = 4 + FAlloc(), t = 4 + FAlloc();		// (avant l'adresse : une eviction ecrase r0)
 			Addr( op, pc, n );
-			int s = 4 + FAlloc(), t = 4 + FAlloc();
 			E( 0xF006 | NM( s, 12 ) ); ADDI( 4, 0 ); E( 0xF006 | NM( t, 12 ) );
 			FSet( rt + 1, s ); FSet( rt, t );
 		}
@@ -803,15 +826,18 @@ static bool sExtend;		// le bloc peut continuer apres une branche conditionnelle
 static int Branch( u32 op, u32 ds, u32 pc, int n )
 {
 	const u32 o = op >> 26;
-	const bool isJr = o == 0, isJ = o == 2 || o == 3;
+	const bool isJr = o == 0;
+	// BAL (bgezal $0) et B (beq $0,$0) : sauts sans condition (Mario Kart decompresse avec des BAL : 180 000 par seconde)
+	const bool bal = o == 1 && iRT == 17 && iRS == 0, b0 = o == 4 && iRS == 0 && iRT == 0 && (s16)op != -1;
+	const bool isJ = o == 2 || o == 3 || bal || b0, link = o == 3 || bal;
 	const bool likely = ( o >= 20 && o <= 23 ) || ( o == 1 && ( iRT & 2 ) ) || ( o == 17 && ( iRT & 2 ) );
 
 	if( IsBranch( ds ) || !Class( ds ) ) return false;
-	if( o == 1 && iRT > 3 ) return false;
+	if( o == 1 && iRT > 3 && !bal ) return false;
 	if( !isJr && !isJ && (s16)op == -1 ) return false;		// boucle d'attente : SpeedHack
-	u32 target = isJ ? ( pc & 0xF0000000 ) | ( ( op & 0x03FFFFFF ) << 2 ) : pc + 4 + ( iIMM << 2 );
+	u32 target = isJ && !bal && !b0 ? ( pc & 0xF0000000 ) | ( ( op & 0x03FFFFFF ) << 2 ) : pc + 4 + ( iIMM << 2 );
 	if( isJ && target == pc ) return false;
-	if( o == 3 && ( Reads( ds, 31 ) || Dest( ds ) == 31 ) ) return false;
+	if( link && ( Reads( ds, 31 ) || Dest( ds ) == 31 ) ) return false;
 	if( isJr && ( op & 63 ) == 9 && ( iRD == iRS || Reads( ds, iRD ) || Dest( ds ) == (int)iRD ) ) return false;
 
 	if( o == 17 ) FpuCheck( pc, n );
@@ -823,9 +849,9 @@ static int Branch( u32 op, u32 ds, u32 pc, int n )
 		if( save ) { sPin = 0; STL( Get( iRS ), 0, 15 ); }
 		Op( ds, pc, n );
 		sPin = 0;
-		if( o == 3 || ( isJr && ( op & 63 ) == 9 && iRD ) )
+		if( link || ( isJr && ( op & 63 ) == 9 && iRD ) )
 		{
-			int m = o == 3 ? 31 : iRD, r = New();
+			int m = link ? 31 : iRD, r = New();
 			LI( pc + 8, r ); Set( m, r, HI_SIGN );
 		}
 		FlushHi();
@@ -893,12 +919,13 @@ static void RebuildAll( u8 * scratch )	// recopie sAll sans les pierres tombales
 	u32 n = 0;
 	for( int k = 0; k < 16384; k++ ) if( sAll[k].pc > 3 ) { sTmp[n] = sAll[k]; sTmpX[n] = sAllExt[k]; n++; }
 	memset( sAll, 0, sizeof( sAll ) );
+	memset( sPageHead, 0xFF, sizeof( sPageHead ) );
 	for( u32 i = 0; i < n; i++ )
 	{
 		const u32 pc = sTmp[i].pc;
 		u32 h = ( ( pc >> 2 ) ^ ( pc >> 13 ) ) & 16383;
 		while( sAll[h].pc ) h = ( h + 1 ) & 16383;
-		sAll[h] = sTmp[i]; sAllExt[h] = sTmpX[i];
+		sAll[h] = sTmp[i]; sAllExt[h] = sTmpX[i]; PageAdd( h );
 	}
 	sNAll = n;
 }
@@ -912,15 +939,14 @@ static void NextSeg()
 	for( int k = 0; k < JIT_HASH; k++ )
 		if( sTable[k].pc > 3 && sTable[k].code >= lo && sTable[k].code < hi ) { sTable[k].pc = 1; sTable[k].code = 1; }
 	// 2. sauts lies vers ce segment depuis les autres : la sortie repasse par la boucle C
-	//    (talon ExitLink : mova ; mov.l @r0,r1 ; mov.l @(4,r0),r4 ; jmp @r1 ; add #-n,r13 ; nop ; cible ; pc)
+	//    (talon ExitLink : mov.l @(4,pc),r1 ; jsr @r1 ; add #-n,r13 ; nop ; cible ; pc)
 	const u32 link = sExit[ K_LINK ];
 	for( u32 * w = (u32 *)sStart, * e = (u32 *)( (u8 *)sStart + JIT_SEGS * sSegBytes ) - 4; w < e; w++ )
 	{
-		if( w[0] != 0x6102C702u || w[1] != 0x412B5401u ) continue;
-		if( ( w[2] >> 16 ) != 0x0009 || ( w[2] & 0xFF00 ) != 0x7D00 ) continue;
-		const u32 t = w[3];
-		if( t >= lo && t < hi ) w[3] = link;
-		w += 4;
+		if( w[0] != 0x410BD101u || ( w[1] & 0xFFFFFF00u ) != 0x00097D00u ) continue;
+		const u32 t = w[2];
+		if( t >= lo && t < hi ) w[2] = link;
+		w += 3;
 	}
 	RebuildAll( (u8 *)lo );
 	sP = (u16 *)lo; sNLit = 0; sNStub = 0; sLastLink = NULL;
@@ -933,7 +959,7 @@ static void Reset()
 	for( int i = 0; i < JIT_HASH; i++ ) sTable[i].pc = 1;
 	memset( sPage, 0, sizeof( sPage ) );
 	memset( sPageLo, 0xFF, sizeof( sPageLo ) ); memset( sPageHi, 0, sizeof( sPageHi ) );
-	memset( sAll, 0, sizeof( sAll ) ); sNAll = 0;
+	memset( sAll, 0, sizeof( sAll ) ); sNAll = 0; memset( sPageHead, 0xFF, sizeof( sPageHead ) );
 	sP = sStart; sNLit = 0; sNStub = 0; sAny = false; sLastLink = NULL; sCurSeg = 0;
 	sFlushes++;
 }
@@ -957,7 +983,8 @@ static bool Init()
 	for( int k = 0; k < 4; k++ )
 	{
 		if( (u32)sP & 2 ) NOP();
-		sExit[k] = (u32)sP; MOVI( k, 2 ); br[k] = sP; E( 0xA000 ); NOP();
+		sExit[k] = (u32)sP; if( k == K_LINK ) { E( 0x002A ); ADDI( 2, 0 ); E( 0x5401 ); }	// sts pr,r0 ; add #2,r0 ; mov.l @(4,r0),r4
+		MOVI( k, 2 ); br[k] = sP; E( 0xA000 ); NOP();
 	}
 	for( int k = 0; k < 4; k++ ) Patch12( br[k] );
 	Lit( (u32)&sRet, 1 );
@@ -968,16 +995,14 @@ static bool Init()
 	Pool();
 
 	sIndirect = (u32)sP;
-	MOV( 4, 0 ); E( 0x4000 );					// index = ( pc << 1 ) & masque
-	Lit( ( JIT_HASH - 1 ) * 8, 1 ); E( 0x2019 );
-	Lit( (u32)sTable, 1 ); ADD( 0, 1 );
-	LDL( 0, 1, 2 ); LDL( 4, 1, 1 );
-	E( 0x3240 );								// cmp/eq r4,r2
+	MOV( 4, 0 ); Lit( ( JIT_HASH - 1 ) * 8, 1 );	// index = ( pc << 1 ) & masque
+	E( 0x4000 ); Lit( (u32)sTable, 2 );
+	E( 0x2019 ); ADD( 0, 2 );
+	LDL( 0, 2, 0 ); LDL( 4, 2, 1 );
+	E( 0x3040 );								// cmp/eq r4,r0 (entree "a interpreter" : pc | 2, jamais egale)
 	u16 * b = sP; E( 0x8B00 );
-	MOVI( 1, 2 ); E( 0x3120 );					// entree "a interpreter" ?
-	u16 * b2 = sP; E( 0x8900 );
 	JMP( 1 ); NOP();
-	Patch8( b ); Patch8( b2 );
+	Patch8( b );
 	Lit( sExit[ K_MISS ], 1 ); JMP( 1 ); NOP();
 	Pool();
 	if( (u32)sP & 2 ) NOP();
@@ -991,6 +1016,7 @@ static bool Init()
 
 static u32 Compile( const u32 pc0, const u32 * ip )
 {
+	HANG( 0 );
 #ifdef DC_JITFULLRESET
 	if( (u8 *)sP > sBuf + JIT_BYTES - 16384 || sNAll > 12000 ) { if( sNAll > 12000 ) sWhyReset[0]++; else sWhyReset[1]++; Reset(); }
 #else
@@ -999,7 +1025,7 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 	if( (u8 *)sP > (u8 *)SegStart( sCurSeg ) + sSegBytes - 16384 || sNAll > 12000 ) { if( sNAll > 12000 ) sWhyReset[0]++; else sWhyReset[1]++; NextSeg(); }
 #endif
 	SEntry & e = sTable[ ( pc0 >> 2 ) & ( JIT_HASH - 1 ) ];
-	e.pc = pc0;
+	e.pc = pc0 | 2;
 	sPage[ ( pc0 >> 12 ) & 1023 ] = 1;
 
 	sFpuBits = ( g_qwCPR[0][C0_SR]._u32[0] >> 24 ) & 4;
@@ -1011,7 +1037,10 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 		return 1;
 	}
 
-	while( (u32)sP & 31 ) NOP();
+	while( ( (u32)sP + 16 ) & 31 ) NOP();
+	u16 * const stub0 = sP;
+	E( 0xD401 ); E( 0xD102 ); JMP( 1 ); NOP();	// sortie "evenement en attente", juste avant l'entree : le cas courant ne saute pas
+	( (u32 *)sP )[0] = pc0; ( (u32 *)sP )[1] = sExit[ K_EVENT ]; sP += 4;
 	u16 * const start = sP;
 	Forget(); sTick = 0; sFpuOk = false; sNStub = 0; sNLit = 0;
 	memset( sAge, 0, sizeof( sAge ) ); memset( sFAge, 0, sizeof( sFAge ) );
@@ -1019,9 +1048,10 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 	sKnown[0] = 1; sConst[0] = 0;
 
 	E( 0x4D15 );								// cmp/pl r13 : evenement en attente ?
-	SlowUnlessT( pc0, -1 );
+	E( 0x8BF5 );								// bf stub0
 
 	int n = 0;
+	bool sMask = false;		// ecriture du masque d'interruptions : traitee comme MTC0 SR
 	u32 pc = pc0;
 	for( ;; )
 	{
@@ -1029,7 +1059,7 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 		PoolCheck( true );
 		if( IsBranch( op ) )
 		{
-			sExtend = n + 2 < JIT_MAXOPS - 4 && sNStub < 36;
+			sExtend = n + 2 < JIT_MAXOPS - 4 && sNStub < 35;
 			int br = Branch( op, ip[n + 1], pc, n );
 			if( br == 2 )
 			{
@@ -1045,16 +1075,20 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 		{
 			// Acces a adresse constante hors RAM (registres materiels) : interpreteur
 			u32 o = op >> 26;
-			if( o >= 32 && iRS && sKnown[ iRS ] && ( sConst[ iRS ] + iIMM - 0x80000000u ) >= gRamSize ) goto stop;
+			if( o >= 32 && iRS && sKnown[ iRS ] && ( sConst[ iRS ] + iIMM - 0x80000000u ) >= gRamSize )
+			{
+				if( sConst[ iRS ] + iIMM != ADR_MI_MASK || ( o != 35 && o != 43 ) ) goto stop;
+				if( o == 43 ) { sMask = true; goto stop; }
+			}
 		}
 		Op( op, pc, n );
 		n++; pc += 4;
 		sPage[ ( pc >> 12 ) & 1023 ] = 1;
-		if( n >= JIT_MAXOPS || sNStub > 48 ) { FlushHi(); ExitLink( pc, n ); break; }
+		if( n >= JIT_MAXOPS || sNStub > 47 ) { FlushHi(); ExitLink( pc, n ); break; }
 		continue;
 
 	stop:
-		if( ( op >> 26 ) == 16 && iRS == 4 && iRD == C0_SR )
+		if( sMask || ( ( op >> 26 ) == 16 && iRS == 4 && iRD == C0_SR ) )
 		{
 			// MTC0 SR : peut declencher une interruption, la boucle C verifie StuffToDo
 			sPin = 0;
@@ -1069,7 +1103,7 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 			Lit( pc + 4, 4 ); Lit( sExit[ K_MISS ], 1 ); JMP( 1 ); ADDI( -( n + 1 ), 13 );
 			break;
 		}
-		if( n == 0 ) { sP = start; sNLit = 0; sNStub = 0; e.code = 1; return 1; }
+		if( n == 0 ) { sP = stub0; sNLit = 0; sNStub = 0; e.code = 1; return 1; }
 		FlushHi();
 		Lit( pc, 4 ); Lit( sExit[ K_INTERP ], 1 ); JMP( 1 ); ADDI( -n, 13 );
 		break;
@@ -1077,7 +1111,7 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 	PoolCheck( false );
 	EmitStubs();
 	Pool();
-	icache_flush_range( (u32)start, (u8 *)sP - (u8 *)start );
+	icache_flush_range( (u32)stub0, (u8 *)sP - (u8 *)stub0 );
 #ifdef DC_JITDUMP
 	if( pc0 == DC_JITDUMP )
 	{
@@ -1096,27 +1130,36 @@ static u32 Compile( const u32 pc0, const u32 * ip )
 		}
 	}
 #endif
-	e.code = (u32)start;
+	e.pc = pc0; e.code = (u32)start;
 	MarkCode( pc0, pc + 8 );
 	sLastEnd = pc + 8; sLastSum = CodeSum( pc0, pc + 8 );
 	sAny = true; sBlocks++;
 	return e.code;
 }
 
+// Code froid : les premiers passages sont interpretes, seul le code repete est traduit (un changement de scene
+// traduisait jusqu'a 1500 blocs en une trame, la plupart executes une ou deux fois)
+#ifndef DC_COLD
+#define DC_COLD 4
+#endif
+static u8	sHeat[ 8192 ];
 static inline u32 Find( u32 pc, const u32 * ip )
 {
 	SEntry & e = sTable[ ( pc >> 2 ) & ( JIT_HASH - 1 ) ];
 	if( e.pc == pc ) return e.code;
+	if( e.pc == ( pc | 2 ) ) return 1;
 	u32 h = ( ( pc >> 2 ) ^ ( pc >> 13 ) ) & 16383;
 	while( sAll[h].pc )
 	{
-		if( sAll[h].pc == pc ) { e = sAll[h]; return e.code; }
+		if( sAll[h].pc == pc ) { e = sAll[h]; if( e.code == 1 ) e.pc |= 2; return e.code; }
 		h = ( h + 1 ) & 16383;
 	}
+	u8 & heat = sHeat[ ( ( pc >> 2 ) ^ ( pc >> 15 ) ) & 8191 ];
+	if( heat < DC_COLD ) { heat++; return 0; }
 	u32 code = Compile( pc, ip );
 	h = ( ( pc >> 2 ) ^ ( pc >> 13 ) ) & 16383;		// Compile() a pu vider la table
 	while( sAll[h].pc ) h = ( h + 1 ) & 16383;
-	sAll[h].pc = pc; sAll[h].code = code; sNAll++;
+	sAll[h].pc = pc; sAll[h].code = code; sNAll++; PageAdd( h );
 	sAllExt[h].end = code > 1 ? sLastEnd : 0; sAllExt[h].sum = sLastSum;
 	return code;
 }
@@ -1126,21 +1169,22 @@ static inline u32 Find( u32 pc, const u32 * ip )
 u32 sDropped;
 static void DropBlocks( u32 s0, u32 s1 )
 {
+	HANG( 2 );
 	const u32 a0 = s0 > 256 ? s0 - 256 : 0;
-	for( int k = 0; k < 16384; k++ )
+	for( u32 page = a0 >> 12; page < 1024 && page <= ( s1 - 1 ) >> 12; page++ )
 	{
-		const u32 pc = sAll[k].pc;
-		if( pc <= 3 ) continue;
-		const u32 p = pc & 0x1FFFFFFF;
-		if( p < a0 || p >= s1 ) continue;
-		const u32 code = sAll[k].code;
-		if( code > 1 ) { *(volatile u16 *)code = 0x0008; icache_flush_range( code & ~31u, 32 ); sDropped++; }
-		sAll[k].pc = 3;		// pierre tombale : garde les chaines de sondage intactes
-	}
-	for( int k = 0; k < JIT_HASH; k++ )
-	{
-		const u32 p = sTable[k].pc & 0x1FFFFFFF;
-		if( sTable[k].pc > 3 && p >= a0 && p < s1 ) { sTable[k].pc = 1; sTable[k].code = 1; }
+		for( u16 * q = &sPageHead[ page ]; *q != 0xFFFF; )
+		{
+			const u32 k = *q, pc = sAll[k].pc, p = pc & 0x1FFFFFFF;
+			if( pc > 3 && ( p < a0 || p >= s1 ) ) { q = &sPageNext[k]; continue; }
+			*q = sPageNext[k];			// (deja retire par ailleurs, ou a retirer)
+			if( pc <= 3 ) continue;
+			const u32 code = sAll[k].code;
+			if( code > 1 ) { *(volatile u16 *)code = 0x0008; icache_flush_range( code & ~31u, 32 ); sDropped++; }
+			sAll[k].pc = 3;		// pierre tombale : garde les chaines de sondage intactes
+			SEntry & e = sTable[ ( pc >> 2 ) & ( JIT_HASH - 1 ) ];
+			if( ( e.pc & ~2u ) == pc ) { e.pc = 1; e.code = 1; }
+		}
 	}
 }
 // Vidage complet du cache d'instructions par le jeu (osInvalICache sur une grande zone,
@@ -1149,6 +1193,7 @@ static void DropBlocks( u32 s0, u32 s1 )
 u32 sVerified, sVerifyDrops;
 static void VerifyAll()
 {
+	HANG( 4 );
 	for( int k = 0; k < 16384; k++ )
 	{
 		const u32 pc = sAll[k].pc, code = sAll[k].code;
@@ -1159,7 +1204,7 @@ static void VerifyAll()
 		*(volatile u16 *)code = 0x0008; icache_flush_range( code & ~31u, 32 ); sDropped++; sVerifyDrops++;
 		sAll[k].pc = 3;
 		SEntry & e = sTable[ ( pc >> 2 ) & ( JIT_HASH - 1 ) ];
-		if( e.pc == pc ) { e.pc = 1; e.code = 1; }
+		if( ( e.pc & ~2u ) == pc ) { e.pc = 1; e.code = 1; }
 	}
 }
 } // namespace SH4
@@ -1204,6 +1249,7 @@ void Dynarec_InvalidateRange( u32 address, u32 length )
 		if( !SH4::sPageHi[a] || s1 <= lo || s0 >= hi ) continue;	// (entrees interpretees : independantes du code)
 #endif
 #ifndef DC_FULLFLUSH
+		if( length >= 1024 ) memset( SH4::sHeat, 0, sizeof( SH4::sHeat ) );		// du code remplace : de nouveau froid (pas a chaque copie : le son en fait plusieurs par image)
 		SH4::DropBlocks( s0, s1 );
 		return;
 #else

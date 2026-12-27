@@ -470,6 +470,9 @@ void Front_Overlay()
    drawn: its logic and sound keep their speed. */
 bool Front_SkipFrame()
 {
+#ifdef DC_HASH
+	{ static int k; return ++k % 3 != 0; }		// saut fixe : empreintes independantes de la vitesse
+#endif
 	static uint32 count = 0, in_row = 0;
 #ifndef DC_NOAUDIOLAG
 	/* En retard depuis ~1/3 s : reverberation et filtre coupes jusqu'au retour a la normale (~1 s) */

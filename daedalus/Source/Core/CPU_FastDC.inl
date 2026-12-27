@@ -58,6 +58,7 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 #ifndef DC_NO_JIT
 	bool jit = gFrontDynarec && ( SH4::sBuf || SH4::Init() ) && R4300SpecialInstruction[ 8 ] == R4300_Special_JR;
 	bool try_jit = jit;
+	bool cold = false;		// code froid : interprete jusqu'a la prochaine branche prise
 	u32 * link; u32 flushes, code;
 #endif
 
@@ -71,7 +72,7 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 			{
 				flushes = SH4::sFlushes;
 				code = SH4::Find( pc, ip );
-				if( code == 1 ) break;
+				if( code <= 1 ) { cold = !code; break; }
 				// Liaison directe du bloc precedent (sauf si le cache vient d'etre vide)
 				if( link && flushes == SH4::sFlushes ) *link = code;
 #ifdef DC_STAT
@@ -105,7 +106,7 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 			{ u32 w = *ip >> 26; w = w ? w : 128 + ( *ip & 63 ); SH4::sWhy[w]++; SH4::sWhyPc[w] = pc; }
 #endif
 		}
-		else if( jit && !in_delay ) try_jit = true;
+		else if( jit && !in_delay && !cold ) try_jit = true;
 #endif
 		u32 op; op = *ip;
 
@@ -252,6 +253,9 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 		if( __builtin_expect( in_delay, 0 ) )
 		{
 			in_delay = false;
+#ifndef DC_NO_JIT
+			cold = false; try_jit = jit;
+#endif
 			pc = target;
 			s32 p = FC_RPTR( pc );
 			if( __builtin_expect( p < 0, 0 ) )
@@ -284,6 +288,9 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 
 	event:
 		FC_SYNC();
+#ifndef DC_NO_JIT
+		cold = false;
+#endif
 		CPU_HANDLE_COUNT_INTERRUPT();
 		if( gCPUState.StuffToDo )
 			return;
@@ -292,11 +299,15 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 
 	slow:
 		FC_SYNC();
+#ifndef DC_NO_JIT
+		{ const u32 pc0 = pc;
+#endif
 		CPU_EXECUTE_OP< false, false, false >();
 		if( gCPUState.StuffToDo )
 			return;
 		FC_LOADSTATE();
 #ifndef DC_NO_JIT
+		if( pc != pc0 + 4 ) cold = false; }
 		if( !jit ) jit = SH4::sBuf && R4300SpecialInstruction[ 8 ] == R4300_Special_JR;
 #endif
 	}

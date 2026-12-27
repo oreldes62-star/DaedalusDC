@@ -1,5 +1,21 @@
 # Journal des versions
 
+## Nouveautes de la version 23 (blocages et vitesse)
+- Changements de scene de Zelda : l'arret le plus long passe de 0,89 s a 0,10 s
+  (0,42 et 0,43 s pour deux autres, ramenes a 0,12 et 0,16 s). Deux causes :
+  - le code remplace etait cherche dans toutes les tables, jusqu'a 578 fois de
+    suite ; il est maintenant range par page de memoire ;
+  - le code execute une ou deux fois n'est plus traduit, seul le code repete l'est.
+- Traducteur MIPS -> SH4 : code produit plus court (controle d'adresse, entree et
+  liaison des blocs, sauts indirects, registres flottants ecrits plus tard).
+  Verifie par empreinte de la memoire N64 : identique a l'ancien sur 5400 trames.
+- Traduits au lieu d'etre interpretes : acces non alignes (LWL, LWR, SWL, SWR),
+  masque d'interruptions, branchements BAL.
+- Mario Kart 64 : chargements environ deux fois plus rapides.
+- Mesures Flycast (VI/s sur 50) : scenes lentes de l'intro de Zelda 37 -> 40 et
+  30 -> 43, intro de Smash 21 -> 49, Mario Kart (chargements) 20 -> 39-47.
+- Aucune option ajoutee au menu.
+
 ## Nouveautes de la version 22 (vitesse)
 - Calculs en double precision (addition, multiplication, division, conversions,
   comparaisons...) faits directement par le SH4 au lieu de l'interpreteur.
