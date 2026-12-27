@@ -764,6 +764,7 @@ static int write_save(int kind, bool force)
 	uint32 n = Core_SaveSize(kind);
 	if (!n)
 		return 0;
+	Core_EnsureFree(n * 2 + 256 * 1024);	/* memoire pleine : la compression echouait et la partie n'etait pas sauvee */
 	uint8* buf = (uint8*) malloc(n * 2 + 1024);
 	if (!buf)
 		return -1;
@@ -790,6 +791,9 @@ static int write_save(int kind, bool force)
 	else
 	{
 		uint32 len = gz_pack(buf, n, buf + n, n + 1024);
+#ifdef DC_SAVELOG
+		printf("[SAVE] kind=%d taille=%lu compresse=%lu\n", kind, n, len);
+#endif
 		ok = len && vmustate_available() && vmustate_save_mem(buf + n, len, rom_crc, kind, base);
 	}
 	free(buf);

@@ -48,6 +48,16 @@ static void NewHandler()
 	// Plus de memoire : le cache de la ROM rend une tranche
 	if( !sInstance || !sInstance->ReleaseSegment() ) std::set_new_handler( NULL );
 }
+// malloc() n'appelle pas NewHandler : a demander avant un travail en C (compression d'une sauvegarde)
+bool Core_EnsureFree( u32 bytes )
+{
+	for( ;; )
+	{
+		void * p = malloc( bytes );
+		if( p ) { free( p ); return true; }
+		if( !sInstance || !sInstance->ReleaseSegment() ) return false;
+	}
+}
 
 struct SChunkInfo
 {

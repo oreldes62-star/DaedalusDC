@@ -11,6 +11,9 @@
 - Mesures Flycast, scenes lourdes de l'intro de Zelda (VI/s sur 50) : 43 -> 50 et
   39 -> 47 ; images affichees 5,0 -> 7,8 et 4,6 -> 6,3 par seconde ; blocages de 60 a
   100 ms : 194 -> 120.
+- Sauvegardes : quand la memoire etait pleine, la sauvegarde pouvait echouer (message
+  "Game NOT saved: VMU full?" alors que la carte avait de la place). Le cache de la
+  cartouche rend maintenant la memoire necessaire.
 
 ## Nouveautes de la version 24 (images)
 - Smash Bros. : les personnages ont leurs yeux, bouches, cheveux et logos. Le
