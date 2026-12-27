@@ -347,6 +347,7 @@ private:	// texture = rendu 3D hors ecran (RenderRtt)			// en-tete courant avec 
 	u32         m_dwNumVertices;
 
     tVector3    m_vecProjected[MAX_VERTS];
+    tVector2    m_vecScreen[MAX_VERTS];		// pixels ecran, calcules au chargement (comme le RSP)
     tVector3    m_vecUnProjected[MAX_VERTS];
 	float		m_fRHW[MAX_VERTS];
 	float		m_fDist[MAX_VERTS];

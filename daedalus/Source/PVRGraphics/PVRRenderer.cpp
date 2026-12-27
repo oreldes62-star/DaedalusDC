@@ -752,15 +752,20 @@ void PVRRenderer::UpdateCombiner()
 {
 	const bool useTex = m_bTextureEnable && m_lpsTexture != NULL;
 	const u32 flags = ( useTex ? 1 : 0 ) | ( (u32)gRDPOtherMode.cycle_type << 1 );
-	const u32 h = ( gRDPMux.cmd0 ^ ( gRDPMux.cmd1 * 7 ) ^ ( m_dwPrimitiveColor * 13 ) ^ ( m_dwEnvColor * 31 ) ^ flags );
+	u32 h = ( gRDPMux.cmd0 ^ ( gRDPMux.cmd1 * 7 ) ^ ( m_dwPrimitiveColor * 13 ) ^ ( m_dwEnvColor * 31 ) ^ flags );
+	// Rien n'a change depuis la derniere fois
+	static CombCacheEntry * sLast = NULL;
+	if( sLast && sLast->m0 == gRDPMux.cmd0 && sLast->m1 == gRDPMux.cmd1 && sLast->prim == m_dwPrimitiveColor && sLast->env == m_dwEnvColor && sLast->flags == flags ) return;
 	CombCacheEntry & e = sCombCache[ ( h ^ ( h >> 6 ) ^ ( h >> 12 ) ^ ( h >> 18 ) ^ ( h >> 24 ) ) & 63 ];
 	if( e.valid && e.m0 == gRDPMux.cmd0 && e.m1 == gRDPMux.cmd1 && e.prim == m_dwPrimitiveColor && e.env == m_dwEnvColor && e.flags == flags )
 	{
 		mTexAlpha = e.texAlpha; mUseOffset = e.useOffset; mUseTexture = e.useTexture; mCombine = e.combine;
 		for( int c = 0; c < 4; c++ ) { kMul0[c] = e.k[c]; kMul1[c] = e.k[4+c]; kOfs0[c] = e.k[8+c]; kOfs1[c] = e.k[12+c]; }
+		sLast = &e;
 		return;
 	}
 	UpdateCombinerFull();
+	sLast = &e;
 	e.valid = true; e.m0 = gRDPMux.cmd0; e.m1 = gRDPMux.cmd1; e.prim = m_dwPrimitiveColor; e.env = m_dwEnvColor; e.flags = flags;
 	e.texAlpha = mTexAlpha; e.useOffset = mUseOffset; e.useTexture = mUseTexture; e.combine = mCombine;
 	for( int c = 0; c < 4; c++ ) { e.k[c] = kMul0[c]; e.k[4+c] = kMul1[c]; e.k[8+c] = kOfs0[c]; e.k[12+c] = kOfs1[c]; }
@@ -1512,8 +1517,6 @@ void PVRRenderer::SetNewVertexInfo(u32 dwAddress, u32 dwV0, u32 dwNum)
 	}
 	mat_load( &mvp );
 
-	const f32 px = mvp[0][3] + mvp[0][2], py = mvp[1][3] + mvp[1][2];
-	const f32 pz = mvp[2][3] + mvp[2][2], pw = mvp[3][3] + mvp[3][2];
 
 	// Comme le RSP : les lumieres passent dans le repere du modele, une fois par lot
 	f32 ldir[8][3];
@@ -1543,47 +1546,90 @@ void PVRRenderer::SetNewVertexInfo(u32 dwAddress, u32 dwV0, u32 dwNum)
 		}
 	}
 
-	for( u32 i = dwV0; i < dwV0 + dwNum; i++, vert++ )
+	// 1. Positions. Tout ce qui sert dans la boucle est en registres : gcc relirait les membres a chaque sommet
 	{
-		f32 x = (f32)vert->x, y = (f32)vert->y, z = (f32)vert->z, w = 1.0f;
-		m_vecUnProjected[i].x = x; m_vecUnProjected[i].y = y; m_vecUnProjected[i].z = z;
-		m_fDist[i] = x * px + y * py + z * pz + pw;
-		mat_trans_single4( x, y, z, w );
-		m_vecProjected[i].x = x; m_vecProjected[i].y = y; m_vecProjected[i].z = z;
-		m_fRHW[i] = w;
-
-		if( m_bLightingEnable )
+		const FiddledVtx * vt = vert;
+		const f32 sx = m_fVPsx, sy = m_fVPsy, tx = m_fVPtx, ty = m_fVPty;
+		tVector3 * un = &m_vecUnProjected[ dwV0 ], * pr = &m_vecProjected[ dwV0 ];
+		tVector2 * sc = &m_vecScreen[ dwV0 ];
+		f32 * dist = &m_fDist[ dwV0 ], * rhw = &m_fRHW[ dwV0 ];
+		for( u32 n = dwNum; n; n--, vt++, un++, pr++, sc++ )
 		{
-			const f32 nx = (f32)vert->u0.norma.nx, ny = (f32)vert->u0.norma.ny, nz = (f32)vert->u0.norma.nz;
-			f32 r = mAmbientColour.x, g = mAmbientColour.y, b = mAmbientColour.z;
-			for( u32 l = 0; l < num_lights; l++ )
+			f32 x = (f32)vt->x, y = (f32)vt->y, z = (f32)vt->z, w = 1.0f;
+			un->x = x; un->y = y; un->z = z;
+			mat_trans_nodiv( x, y, z, w );
+			*dist++ = z + w;							// distance au plan proche
+			w = w > 0.0f ? frsqrt( w * w ) : 1.0f / w;	// 1/w : fsrra, bien plus court que fdiv
+			x *= w; y *= w;
+			pr->x = x; pr->y = y; pr->z = z * w;
+			sc->x = x * sx + tx; sc->y = ty - y * sy;
+			*rhw++ = w;
+		}
+	}
+	u32 * col = &m_dwVecCol[ dwV0 ];
+	tVector2 * tex = &m_vecTexture[ dwV0 ];
+	const f32 tsx = m_fTexScaleX, tsy = m_fTexScaleY;
+	if( !m_bLightingEnable )
+	{
+		for( u32 n = dwNum; n; n--, vert++, tex++ )
+		{
+			*col++ = RGBA_MAKE( vert->u0.rgba.r, vert->u0.rgba.g, vert->u0.rgba.b, vert->u0.rgba.a );
+			tex->x = (f32)vert->tu * tsx;
+			tex->y = (f32)vert->tv * tsy;
+		}
+		return;
+	}
+
+	// 2. Lumieres : jusqu'a quatre cosinus d'un coup (ftrv)
+	const f32 ar = mAmbientColour.x * 255.0f, ag = mAmbientColour.y * 255.0f, ab = mAmbientColour.z * 255.0f;
+	f32 lc[8][3];
+	for( u32 l = 0; l < num_lights; l++ )
+	{
+		lc[l][0] = mLights[l].Colour.x * 255.0f; lc[l][1] = mLights[l].Colour.y * 255.0f; lc[l][2] = mLights[l].Colour.z * 255.0f;
+	}
+	const u32 fast = num_lights < 4 ? num_lights : 4;
+	if( fast )
+	{
+		static matrix_t lm __attribute__((aligned(32)));
+		memset( &lm, 0, sizeof( lm ) );
+		for( u32 l = 0; l < fast; l++ ) for( int c = 0; c < 3; c++ ) lm[c][l] = ldir[l][c];
+		mat_load( &lm );
+	}
+	for( u32 n = dwNum; n; n--, vert++, tex++ )
+	{
+		const f32 nx = (f32)vert->u0.norma.nx, ny = (f32)vert->u0.norma.ny, nz = (f32)vert->u0.norma.nz;
+		f32 r = ar, g = ag, b = ab;
+		if( fast )
+		{
+			f32 c0 = nx, c1 = ny, c2 = nz, c3 = 0.0f;
+			mat_trans_nodiv( c0, c1, c2, c3 );
+			if( c0 > 0.0f ) { r += lc[0][0] * c0; g += lc[0][1] * c0; b += lc[0][2] * c0; }
+			if( c1 > 0.0f ) { r += lc[1][0] * c1; g += lc[1][1] * c1; b += lc[1][2] * c1; }
+			if( fast > 2 )
 			{
-				f32 c = nx * ldir[l][0] + ny * ldir[l][1] + nz * ldir[l][2];
-				if( c > 0.0f )
+				if( c2 > 0.0f ) { r += lc[2][0] * c2; g += lc[2][1] * c2; b += lc[2][2] * c2; }
+				if( c3 > 0.0f ) { r += lc[3][0] * c3; g += lc[3][1] * c3; b += lc[3][2] * c3; }
+				for( u32 l = 4; l < num_lights; l++ )
 				{
-					r += mLights[l].Colour.x * c;
-					g += mLights[l].Colour.y * c;
-					b += mLights[l].Colour.z * c;
+					const f32 c = nx * ldir[l][0] + ny * ldir[l][1] + nz * ldir[l][2];
+					if( c > 0.0f ) { r += lc[l][0] * c; g += lc[l][1] * c; b += lc[l][2] * c; }
 				}
 			}
-			u32 ir = r >= 1.0f ? 255 : (u32)(s32)( r * 255.0f );
-			u32 ig = g >= 1.0f ? 255 : (u32)(s32)( g * 255.0f );
-			u32 ib = b >= 1.0f ? 255 : (u32)(s32)( b * 255.0f );
-			m_dwVecCol[i] = RGBA_MAKE( ir, ig, ib, (u32)(u8)vert->u0.rgba.a );
-
-			if( texgen )
-			{
-				m_vecTexture[i].x = 0.5f + nx * gx + ny * gy + nz * gz;
-				m_vecTexture[i].y = 0.5f - ( nx * hx + ny * hy + nz * hz );
-				continue;
-			}
+		}
+		const s32 ir = r >= 255.0f ? 255 : (s32)r, ig = g >= 255.0f ? 255 : (s32)g, ib = b >= 255.0f ? 255 : (s32)b;
+		*col++ = RGBA_MAKE( ir, ig, ib, (u32)(u8)vert->u0.rgba.a );
+		if( texgen )
+		{
+			tex->x = 0.5f + nx * gx + ny * gy + nz * gz;
+			tex->y = 0.5f - ( nx * hx + ny * hy + nz * hz );
 		}
 		else
-			m_dwVecCol[i] = RGBA_MAKE( vert->u0.rgba.r, vert->u0.rgba.g, vert->u0.rgba.b, vert->u0.rgba.a );
-
-		m_vecTexture[i].x = (f32)vert->tu * m_fTexScaleX;
-		m_vecTexture[i].y = (f32)vert->tv * m_fTexScaleY;
+		{
+			tex->x = (f32)vert->tu * tsx;
+			tex->y = (f32)vert->tv * tsy;
+		}
 	}
+	if( fast ) mat_load( &mvp );		// la decoupe au plan proche s'en sert (ClipN64Vertex)
 }
 
 // Assumes dwAddress has already been checked!
@@ -1613,6 +1659,7 @@ void PVRRenderer::SetVtxXY( u32 vert, float x, float y )
     {
         m_vecProjected[vert].x = x;
         m_vecProjected[vert].y = y;
+        m_vecScreen[vert].x = x * m_fVPsx + m_fVPtx; m_vecScreen[vert].y = m_fVPty - y * m_fVPsy;
     }
 }
 
@@ -1631,8 +1678,8 @@ bool PVRRenderer::TestTri(u32 dwV0, u32 dwV1, u32 dwV2)
 inline void PVRRenderer::InitN64Vertex(N64VERTEX & v, u32 dwV)
 {
     // Globale Komponenten eines Vertex initialisieren
-    v.pos.x = m_vecProjected[dwV].x * m_fVPsx + m_fVPtx;
-	v.pos.y = -m_vecProjected[dwV].y * m_fVPsy + m_fVPty;
+    v.pos.x = m_vecScreen[dwV].x;
+	v.pos.y = m_vecScreen[dwV].y;
 	//v.pos.z = ( m_vecProjected[dwV].z + 1.0f) * 0.5f;
 	v.pos.z = m_vecProjected[dwV].z;
 	v.rhw = m_fRHW[dwV];
@@ -1753,44 +1800,50 @@ bool PVRRenderer::AddTri(u32 dwV0, u32 dwV1, u32 dwV2)
 #ifdef DC_GFXPROF
 	GfxProfScope _gps( 3 );
 #endif
+	const f32 d0 = m_fDist[dwV0], d1 = m_fDist[dwV1], d2 = m_fDist[dwV2];
+	const f32 w0 = m_fRHW[dwV0], w1 = m_fRHW[dwV1], w2 = m_fRHW[dwV2];
+	const bool front = d0 > 0.0f && d1 > 0.0f && d2 > 0.0f;
 
-	// Early out - Ist kein Vertex des Dreiecks auf dem Bildschirm dann abbrechen
-    if( m_fDist[dwV0] <= 0.0f && m_fDist[dwV1] <= 0.0f && m_fDist[dwV2] <= 0.0f )
-        return false;
+	// Aucun sommet devant la camera
+	if( !front && d0 <= 0.0f && d1 <= 0.0f && d2 <= 0.0f )
+		return false;
 
-	// Faces cachees eliminees des le CPU (triangle entierement devant la camera) :
-	// evite de transmettre au PowerVR des triangles qu'il rejetterait
-	if( ( m_bCullFront || m_bCullBack ) && m_fRHW[dwV0] > 0.0f && m_fRHW[dwV1] > 0.0f && m_fRHW[dwV2] > 0.0f &&
-		m_fDist[dwV0] > 0.0f && m_fDist[dwV1] > 0.0f && m_fDist[dwV2] > 0.0f )
+	if( __builtin_expect( front && w0 > 0.0f && w1 > 0.0f && w2 > 0.0f, 1 ) )
 	{
-		const f32 x0 = m_vecProjected[dwV0].x, y0 = m_vecProjected[dwV0].y;
-		const f32 x1 = m_vecProjected[dwV1].x, y1 = m_vecProjected[dwV1].y;
-		const f32 x2 = m_vecProjected[dwV2].x, y2 = m_vecProjected[dwV2].y;
-		f32 area = ( x1 - x0 ) * ( y2 - y0 ) - ( x2 - x0 ) * ( y1 - y0 );	// repere NDC (y vers le haut)
-		if( m_fVPsx * m_fVPsy < 0.0f ) area = -area;						// viewport miroir
-		if( m_bCullBack && area < 0.0f ) return false;
-		if( m_bCullFront && area > 0.0f ) return false;
+		const f32 x0 = m_vecScreen[dwV0].x, y0 = m_vecScreen[dwV0].y;
+		const f32 x1 = m_vecScreen[dwV1].x, y1 = m_vecScreen[dwV1].y;
+		const f32 x2 = m_vecScreen[dwV2].x, y2 = m_vecScreen[dwV2].y;
+		// Entierement hors du rectangle de decoupe : inutile d'aller plus loin
+		if( x0 <= m_fScX0 && x1 <= m_fScX0 && x2 <= m_fScX0 ) return false;
+		if( x0 >= m_fScX1 && x1 >= m_fScX1 && x2 >= m_fScX1 ) return false;
+		if( y0 <= m_fScY0 && y1 <= m_fScY0 && y2 <= m_fScY0 ) return false;
+		if( y0 >= m_fScY1 && y1 >= m_fScY1 && y2 >= m_fScY1 ) return false;
+		// Faces cachees : inutile de les transmettre au PowerVR (y vers le bas a l'ecran)
+		if( m_bCullFront || m_bCullBack )
+		{
+			const f32 area = ( x2 - x0 ) * ( y1 - y0 ) - ( x1 - x0 ) * ( y2 - y0 );
+			if( m_bCullBack && area < 0.0f ) return false;
+			if( m_bCullFront && area > 0.0f ) return false;
+		}
 	}
 
-    if (m_bTextureEnable)
+	// Cas courant : directement dans le tampon, sans copie
+	N64VERTEX * v = front ? &m_ucVertexBuffer[ m_dwNumVertices ] : m_ucClipBuffer;
+	if( m_bTextureEnable )
 	{
-		// Add to textured, lit buffer
-		InitTLitVertex(m_ucClipBuffer[0], dwV0);
-		InitTLitVertex(m_ucClipBuffer[1], dwV1);
-		InitTLitVertex(m_ucClipBuffer[2], dwV2);
+		InitTLitVertex( v[0], dwV0 ); InitTLitVertex( v[1], dwV1 ); InitTLitVertex( v[2], dwV2 );
 	}
 	else
 	{
-		// No textures...
-		// Untextured, lit
-		InitLitVertex(m_ucClipBuffer[0], dwV0);
-		InitLitVertex(m_ucClipBuffer[1], dwV1);
-		InitLitVertex(m_ucClipBuffer[2], dwV2);
+		InitLitVertex( v[0], dwV0 ); InitLitVertex( v[1], dwV1 ); InitLitVertex( v[2], dwV2 );
 	}
-	
-	// Vertices mit dem Sutherland-Hodgeman-Algorithmus an der ZNear-Plane clippen
-    u32 dwV[] = {dwV0, dwV1, dwV2};
-	ClipN64Vertices(m_ucClipBuffer, dwV);
+	if( front )
+	{
+		m_dwNumVertices += 3;
+		return true;
+	}
+	u32 dwV[] = { dwV0, dwV1, dwV2 };
+	ClipN64Vertices( m_ucClipBuffer, dwV );
 	return true;
 }
 
@@ -1872,7 +1925,7 @@ static u32 ScClipEdge( const N64VERTEX * in, u32 n, N64VERTEX * out, int axis, f
 	for( u32 i = 0; i < n; i++ )
 	{
 		const N64VERTEX & a = in[i];
-		const N64VERTEX & b = in[ ( i + 1 ) % n ];
+		const N64VERTEX & b = in[ i + 1 < n ? i + 1 : 0 ];
 		f32 va = axis ? a.pos.y : a.pos.x, vb = axis ? b.pos.y : b.pos.x;
 		bool ia = keepGreater ? va >= lim : va <= lim;
 		bool ib = keepGreater ? vb >= lim : vb <= lim;
@@ -1884,8 +1937,12 @@ static u32 ScClipEdge( const N64VERTEX * in, u32 n, N64VERTEX * out, int axis, f
 
 u32 PVRRenderer::ScissorTris( N64VERTEX * & v, u32 count )
 {
-	const f32 x0 = m_fScX0, y0 = m_fScY0, x1 = m_fScX1, y1 = m_fScY1;
-	if( x0 <= 0.5f && y0 <= 0.5f && x1 >= 639.5f && y1 >= 479.5f ) return count;
+	// Les bords de l'ecran : le PowerVR coupe lui-meme (sauf rendu dans une texture)
+	extern bool gRdpOffscreen;
+	const f32 far = gRdpOffscreen ? 0.0f : 1.0e9f;
+	const f32 x0 = m_fScX0 <= 0.5f ? m_fScX0 - far : m_fScX0, y0 = m_fScY0 <= 0.5f ? m_fScY0 - far : m_fScY0;
+	const f32 x1 = m_fScX1 >= 639.5f ? m_fScX1 + far : m_fScX1, y1 = m_fScY1 >= 479.5f ? m_fScY1 + far : m_fScY1;
+	if( m_fScX0 <= 0.5f && m_fScY0 <= 0.5f && m_fScX1 >= 639.5f && m_fScY1 >= 479.5f ) return count;
 	// Passe rapide : rien a faire si tout est dedans
 	u32 i;
 	for( i = 0; i < count; i++ )
@@ -1910,12 +1967,14 @@ u32 PVRRenderer::ScissorTris( N64VERTEX * & v, u32 count )
 			continue;
 		}
 		N64VERTEX pa[9], pb[9];
-		u32 n = 3; pa[0] = tv[0]; pa[1] = tv[1]; pa[2] = tv[2];
-		n = ScClipEdge( pa, n, pb, 0, x0, true );  if( n < 3 ) continue;
-		n = ScClipEdge( pb, n, pa, 0, x1, false ); if( n < 3 ) continue;
-		n = ScClipEdge( pa, n, pb, 1, y0, true );  if( n < 3 ) continue;
-		n = ScClipEdge( pb, n, pa, 1, y1, false ); if( n < 3 ) continue;
-		for( u32 k = 1; k + 1 < n; k++ ) { sScOut[o++] = pa[0]; sScOut[o++] = pa[k]; sScOut[o++] = pa[k+1]; }
+		const N64VERTEX * in = tv; N64VERTEX * out = pa;
+		u32 n = 3;
+		#define SC_EDGE( need, axis, lim, keep )	if( need ) { n = ScClipEdge( in, n, out, axis, lim, keep ); if( n < 3 ) continue; in = out; out = out == pa ? pb : pa; }
+		SC_EDGE( mnx < x0, 0, x0, true )
+		SC_EDGE( mxx > x1, 0, x1, false )
+		SC_EDGE( mny < y0, 1, y0, true )
+		SC_EDGE( mxy > y1, 1, y1, false )
+		for( u32 k = 1; k + 1 < n; k++ ) { sScOut[o++] = in[0]; sScOut[o++] = in[k]; sScOut[o++] = in[k+1]; }
 	}
 	v = sScOut;
 	return o;

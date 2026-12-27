@@ -1419,7 +1419,7 @@ static u32 DLParser_IdentifyUcodeFromCrc( u32 crc_size, u32 crc_800 )
 //*****************************************************************************
 // Reads the next command from the display list, updates the PC.
 //*****************************************************************************
-static bool	DLParser_FetchNextCommand( MicroCodeCommand * p_command )
+static inline __attribute__((always_inline)) bool	DLParser_FetchNextCommand( MicroCodeCommand * p_command )
 {
 	// Current PC is the last value on the stack
 	DList & entry = g_dwPCStack[g_dwPCStack.size() - 1];
@@ -1581,6 +1581,10 @@ static void	DLParser_ProcessDList()
 		{
 			break;
 		}
+#ifndef DC_DUMPVI
+		// Synchronisations du RDP (un quart des commandes) : sans effet ici
+		if( command.cmd >= 0xE6 && command.cmd <= 0xE8 ) goto next;
+#endif
 
 	#ifdef DAEDALUS_USE_EXCEPTIONS
 		try 
@@ -1622,11 +1626,13 @@ static void	DLParser_ProcessDList()
 
 	#endif
 
+#ifndef DC_DUMPVI
+next:
+#endif
 		// Check limit
 		if (!g_bRDPHalted)
 		{
-			g_dwPCStack[g_dwPCStack.size() - 1].limit--;
-			if (g_dwPCStack[g_dwPCStack.size() - 1].limit == u32(~0))
+			if (g_dwPCStack.back().limit-- == 0)
 			{
 				DL_PF("**EndDLInMem");
 				// If we're here, then we musn't have finished with the display list yet
@@ -1655,7 +1661,11 @@ void DLParser_Process()
 	if( gFrontRequest == FRONT_NONE && Front_SkipFrame() )
 	{
 		OSTask * t = (OSTask *)( g_pu8SpMemBase + 0x0FC0 );
-		if( !DLHasOffscreen( (u32)t->t.data_ptr ) ) { FinishRDPJob(); return; }
+		// Recherche d'un rendu hors ecran : il faut lire toute la liste. Un jeu qui n'en a jamais fait n'est verifie qu'une fois sur 8
+		static u32 sClean = 0, sSkip = 0;
+		bool off = false;
+		if( sClean < 60 || ( ++sSkip & 7 ) == 0 ) { off = DLHasOffscreen( (u32)t->t.data_ptr ); if( off ) sClean = 0; else if( sClean < 60 ) sClean++; }
+		if( !off ) { FinishRDPJob(); return; }
 	}
 
 	DAEDALUS_PROFILE( "DLParser_Process" );

@@ -617,8 +617,8 @@ u32 ITextureCache::GenerateHashValue(const TextureInfo * pti) const
 	if (pti->GetFormat() == G_IM_FMT_CI)
 	{
 		u32 bytes;
-		if ( pti->GetSize() == G_IM_SIZ_4b )	bytes = 16  * 4;
-		else									bytes = 256 * 4;
+		if ( pti->GetSize() == G_IM_SIZ_4b )	bytes = 16  * 2;	// 2 octets par couleur (au-dela : les palettes voisines, sans rapport)
+		else									bytes = 256 * 2;
 
 		p_bytes = &gTextureMemory[ pti->TmemPalAddress << 3 ];
 		hash_value = daedalus::hash( p_bytes, bytes, hash_value );
