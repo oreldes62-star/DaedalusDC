@@ -1,5 +1,15 @@
 # Journal des versions
 
+## Nouveautes de la version 28 (regularite)
+- Le son allege des moments lourds s'arretait au premier repit et le jeu rechutait
+  aussitot. Il reste maintenant actif tant que des images sautent souvent, et ne se
+  declenche plus pour un retard isole (Mario 64 garde le son complet).
+- Zelda : l'effacement de la memoire des personnages, fait octet par octet par le jeu,
+  est remplace par une copie rapide (1922 appels compares, aucun ecart).
+- Dessin : les constantes de couleur ne sont plus recopiees a chaque changement.
+- Mesures Flycast, course dans le village Kokiri : 13,8 -> 14,5 images par seconde en
+  moyenne, 9,5 -> 11,1 dans les 10 % les plus lents.
+
 ## Nouveautes de la version 27 (corrections)
 - Zelda : panneau de choix des fichiers, bouton A, Navi et fleches de la carte
   disparus ou ecrases en un trait depuis la version 25. La conversion de matrice

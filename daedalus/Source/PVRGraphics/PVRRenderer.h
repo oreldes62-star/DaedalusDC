@@ -365,7 +365,7 @@ private:	// texture = rendu 3D hors ecran (RenderRtt)			// en-tete courant avec 
 	enum ECombine { CMB_MODULATE, CMB_SHADE, CMB_GENERAL, CMB_DECALALPHA, CMB_RAW };
 	ECombine	mCombine;
 	bool		mTexAlpha, mUseTexture, mUseOffset, mBatchRect;
-	s32			kMul0[4], kMul1[4], kOfs0[4], kOfs1[4];		// virgule fixe 8 bits, ordre R G B A
+	s32 *		mK;			// kMul0, kMul1, kOfs0, kOfs1 (4 chacun) : virgule fixe 8 bits, ordre R G B A ; dans le cache du combinateur
 
     // Polygon-Header
     pvr_poly_cxt_t  cxt;

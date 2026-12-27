@@ -18,3 +18,4 @@
 	{ 0x27BDFF98, 202, 0x8977F45F, N_Envelope, I_Envelope, "enveloppe", 1 },
 	{ 0x27BDFFB8, 286, 0x2D365D36, N_Voice, I_Voice, "voix", 0 },
 	{ 0x3C080000, 10, 0x9B62BFA8, N_NoCache, 0, "vidage cache", 0 },
+	{ 0x8C820008, 14, 0xC4CB7712, N_Clear, 0, "effacement memoire", 0 },

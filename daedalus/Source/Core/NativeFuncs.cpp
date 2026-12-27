@@ -519,6 +519,23 @@ static void I_Voice( const u32 * w )
 	sVF1 = HiLo( c[3], c[8] ); sVF2 = HiLo( c[20], c[23] ); sVF3 = HiLo( c[29], c[31] );
 }
 // Vidage du cache de donnees de la N64 : sans effet ici (512 lignes parcourues une a une par l'original)
+//--- petites boucles du jeu ----------------------------------------------------------------------------
+static u32 N_Clear()		// memoire de travail d'un acteur : le jeu l'efface octet par octet
+{
+	if( !Ok( A0 ) ) return 0;
+	const u32 n = A1, d = RW( A0 + 8 );
+	if( !n || n > 0x40000 || ( d - 0x80000000u ) >= gRamSize - 0x40000 || ( A0 + 12 > d && A0 < d + n ) ) return 0;
+#ifdef DC_NATCHK
+	if( n > 8000 ) return 0;
+	for( u32 a = d & ~3u; a < d + n; a += 4 ) Log( a );
+#endif
+	u32 a = d; const u32 e = d + n;
+	while( ( a & 3 ) && a < e ) { *(u8 *)( sB + ( a ^ 3 ) ) = 0; a++; }
+	memset( sB + a, 0, ( e - a ) & ~3u ); a += ( e - a ) & ~3u;
+	while( a < e ) { *(u8 *)( sB + ( a ^ 3 ) ) = 0; a++; }
+	RetV0( (s32)e );
+	return 6 * n + 8;
+}
 static u32 N_NoCache()	{ return 2050; }
 
 //--- reconnaissance -------------------------------------------------------------------------------

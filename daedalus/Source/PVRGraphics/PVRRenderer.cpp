@@ -745,8 +745,13 @@ static inline f32 CombIn( u32 sel, int ch, f32 comb, f32 t, f32 sh, const f32 * 
 
 // Cache du combineur : le calcul ne depend que du mux, des couleurs prim/env,
 // du type de cycle et de la presence d'une texture
-struct CombCacheEntry { u32 m0, m1, prim, env, flags; bool valid, texAlpha, useOffset, useTexture; int combine; s32 k[16]; };
-static CombCacheEntry sCombCache[ 64 ];
+// Lignes de cache separees : la cle (une ligne) suffit a changer de reglage, les constantes ne sont lues qu'au dessin
+struct CombCacheEntry { u32 m0, m1, prim, env, flags; bool valid, texAlpha, useOffset, useTexture; int combine; u32 pad; s32 k[16]; };
+static CombCacheEntry sCombCache[ 64 ] __attribute__((aligned(32)));
+#define kMul0	mK
+#define kMul1	( mK + 4 )
+#define kOfs0	( mK + 8 )
+#define kOfs1	( mK + 12 )
 
 void PVRRenderer::UpdateCombiner()
 {
@@ -760,15 +765,15 @@ void PVRRenderer::UpdateCombiner()
 	if( e.valid && e.m0 == gRDPMux.cmd0 && e.m1 == gRDPMux.cmd1 && e.prim == m_dwPrimitiveColor && e.env == m_dwEnvColor && e.flags == flags )
 	{
 		mTexAlpha = e.texAlpha; mUseOffset = e.useOffset; mUseTexture = e.useTexture; mCombine = e.combine;
-		for( int c = 0; c < 4; c++ ) { kMul0[c] = e.k[c]; kMul1[c] = e.k[4+c]; kOfs0[c] = e.k[8+c]; kOfs1[c] = e.k[12+c]; }
+		mK = e.k;
 		sLast = &e;
 		return;
 	}
+	mK = e.k;
 	UpdateCombinerFull();
 	sLast = &e;
 	e.valid = true; e.m0 = gRDPMux.cmd0; e.m1 = gRDPMux.cmd1; e.prim = m_dwPrimitiveColor; e.env = m_dwEnvColor; e.flags = flags;
 	e.texAlpha = mTexAlpha; e.useOffset = mUseOffset; e.useTexture = mUseTexture; e.combine = mCombine;
-	for( int c = 0; c < 4; c++ ) { e.k[c] = kMul0[c]; e.k[4+c] = kMul1[c]; e.k[8+c] = kOfs0[c]; e.k[12+c] = kOfs1[c]; }
 }
 
 void PVRRenderer::UpdateCombinerFull()

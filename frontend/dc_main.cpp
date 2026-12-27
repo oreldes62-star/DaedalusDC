@@ -468,21 +468,12 @@ void Front_Overlay()
 
 /* Frameskip. The game is told that the picture is done, but nothing is
    drawn: its logic and sound keep their speed. */
-bool Front_SkipFrame()
+static bool skip_decide()
 {
 #ifdef DC_HASH
 	{ static int k; return ++k % 3 != 0; }		// saut fixe : empreintes independantes de la vitesse
 #endif
 	static uint32 count = 0, in_row = 0;
-#ifndef DC_NOAUDIOLAG
-	/* En retard depuis ~1/3 s : reverberation et filtre coupes jusqu'au retour a la normale (~1 s) */
-	{
-		static uint32 late = 0, ok = 0;
-		const uint32 vi = Core_VIPeriodUs();
-		if (gFrontLagUs > vi * 2) { ok = 0; if (++late > 6) gAudioLag = true; if (late > 24) gAudioHalf = true; }
-		else if (gFrontLagUs < vi / 2) { late = 0; if (++ok > 20) gAudioLag = gAudioHalf = false; }
-	}
-#endif
 	if (gFrontSkip == 2 || gFrontSkip == 3)
 		return (count++ % gFrontSkip) != 0;
 	if (gFrontSkip == 1)
@@ -515,6 +506,33 @@ bool Front_SkipFrame()
 	}
 	in_row = 0;
 	return false;
+}
+
+bool Front_SkipFrame()
+{
+	const bool skip = skip_decide();
+#ifdef DC_HASH
+	return skip;
+#endif
+#ifndef DC_NOAUDIOLAG
+	/* Son allege des que des images sautent souvent, et garde tant qu'il en saute : le remettre
+	   au premier repit ferait rechuter le jeu aussitot. Retour au son complet apres "hold" images
+	   avec moins d'un saut sur 15, de plus en plus long si le jeu rechute juste apres. */
+	{
+		static int32 score = 0; static uint32 calm = 0, hold = 200, since_off = 100000;
+		if ((skip && gFrontSkip == 0) || gFrontLagUs > Core_VIPeriodUs() * 2) { calm = calm > 15 ? calm - 15 : 0; score += 3; if (score > 40) score = 40; }
+		else { ++calm; if (score > 0) --score; }
+		if (since_off < 100000) ++since_off;
+		if (score > 12 && !gAudioLag)
+		{
+			gAudioLag = true;
+			hold = since_off < 600 ? (hold < 1600 ? hold * 2 : hold) : 200;
+		}
+		if (score > 24) gAudioHalf = true;
+		if (calm > hold && gAudioLag) { gAudioLag = gAudioHalf = false; since_off = 0; }
+	}
+#endif
+	return skip;
 }
 
 /* ---------------------------------------------------------------------
