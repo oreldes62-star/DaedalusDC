@@ -110,11 +110,12 @@ void scherzo_snd_stream_shutdown()
 	user_callback = NULL;
 }
 
-void scherzo_snd_stream_start(uint32 freq, int st)
+/* bytes: buffer of each channel, 0 = ~100 ms (sound of a game) */
+void scherzo_snd_stream_start(uint32 freq, int st, int bytes)
 {
 	if (stream_hnd == SND_STREAM_INVALID)
 		return;
-	int wanted = bufsize_for_rate(freq);
+	int wanted = bytes ? bytes : bufsize_for_rate(freq);
 	if (wanted != stream_bufsize)
 	{
 		/* re-create the stream with a buffer that fits this rate */

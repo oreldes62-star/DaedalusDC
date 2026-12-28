@@ -84,54 +84,108 @@ struct SDaedalusSettings
 };
 
 /* ---------------------------------------------------------------------
-   Menu music (OGG in the theme folder) */
+   Menu music. A thread reads the whole OGG file, then decodes it from memory:
+   neither the disc, nor a VMU being written, nor a slow frame can starve the
+   sound buffer any more (it then played its last 104 ms again: crackles). */
 
-bool music_is_playing = false;
-FILE* ogg_fp = NULL;
-OggVorbis_File vf;
+static OggVorbis_File vf;
 #define OGG_BUF_SIZE 65536
-uint8 ogg_sound_buf[OGG_BUF_SIZE] __attribute__ ((aligned (32)));
-uint8* pcm_ptr = ogg_sound_buf;
-int32 pcm_count = 0;
-int32 last_read = 0;
+static uint8 ogg_sound_buf[OGG_BUF_SIZE] __attribute__ ((aligned (32)));
+static uint8* pcm_ptr = ogg_sound_buf;
+static int32 pcm_count = 0;
+static int32 last_read = 0;
 static int current_section;
 void* interfaceGetSound(int samples_requested, int* samples_returned);
 
+static kthread_t* music_thread = NULL;
+static volatile bool music_run = false;
+static uint8* ogg_data = NULL;
+static long ogg_size = 0, ogg_pos = 0;
+
+static size_t ogg_read(void* out, size_t size, size_t count, void*)
+{
+	size_t n = size * count;
+	if ((long) n > ogg_size - ogg_pos)
+		n = ogg_size - ogg_pos;
+	memcpy(out, ogg_data + ogg_pos, n);
+	ogg_pos += n;
+	return size ? n / size : 0;
+}
+static int ogg_seek(void*, ogg_int64_t off, int whence)
+{
+	long p = (long) off + (whence == SEEK_CUR ? ogg_pos : whence == SEEK_END ? ogg_size : 0);
+	if (p < 0 || p > ogg_size)
+		return -1;
+	ogg_pos = p;
+	return 0;
+}
+static long ogg_tell(void*) { return ogg_pos; }
+
+static bool ogg_load(const char* path)
+{
+	file_t fd = fs_open(path, O_RDONLY);
+	if (fd == FILEHND_INVALID)
+		return false;
+	ogg_size = fs_total(fd);
+	ogg_pos = 0;
+	/* over 1 MB the memory is better left to the rest: no music */
+	ogg_data = ogg_size > 0 && ogg_size <= 1024 * 1024 ? (uint8*) memalign(32, (ogg_size + 31) & ~31) : NULL;
+	long got = 0;
+	while (ogg_data && music_run && got < ogg_size)
+	{
+		long n = ogg_size - got < 16384 ? ogg_size - got : 16384;
+#ifdef DC_SLOWCD
+		thd_sleep(DC_SLOWCD);
+#endif
+		if (fs_read(fd, ogg_data + got, n) != n)
+			break;
+		got += n;
+	}
+	fs_close(fd);
+	return ogg_data && got == ogg_size;
+}
+
+static void* music_main(void*)
+{
+	static const ov_callbacks cb = { ogg_read, ogg_seek, NULL, ogg_tell };
+	if (ogg_load("/cd/menu/music.ogg") && ov_open_callbacks(ogg_data, &vf, NULL, 0, cb) == 0)
+	{
+		pcm_count = last_read = 0;
+		pcm_ptr = ogg_sound_buf;
+		vorbis_info* vi = ov_info(&vf, -1);
+		scherzo_snd_stream_init(interfaceGetSound);
+		scherzo_snd_stream_start(vi->rate, vi->channels - 1, 32 * 1024);	/* 370 ms at 44.1 kHz */
+		while (music_run)
+		{
+			scherzo_snd_stream_poll();
+			thd_sleep(10);
+		}
+		scherzo_snd_stream_stop();
+		scherzo_snd_stream_shutdown();
+		ov_clear(&vf);
+	}
+	free(ogg_data);
+	ogg_data = NULL;
+	return NULL;
+}
+
 void StartMusic()
 {
-	if (music_is_playing || !menu_music)
+	if (music_thread || !menu_music)
 		return;
-	ogg_fp = fopen("/cd/menu/music.ogg", "rb");
-	if (!ogg_fp)
-		return;
-	if (ov_open(ogg_fp, &vf, NULL, 0) < 0)
-	{
-		fclose(ogg_fp);
-		ogg_fp = NULL;
-		return;
-	}
-	memset(ogg_sound_buf, 0, OGG_BUF_SIZE);
-	pcm_count = 0;
-	last_read = 0;
-	pcm_ptr = ogg_sound_buf;
-	vorbis_info* vi = ov_info(&vf, -1);
-	scherzo_snd_stream_init(interfaceGetSound);
-	scherzo_snd_stream_start(vi->rate, vi->channels - 1);
-	music_is_playing = true;
+	/* above the menu: a late picture is seen less than a hole in the sound is heard */
+	kthread_attr_t attr = { false, 64 * 1024, NULL, PRIO_DEFAULT - 1, "music", false };
+	music_run = true;
+	music_thread = thd_create_ex(&attr, music_main, NULL);
 }
 
 void StopMusic()
 {
-	if (!music_is_playing)
+	if (!music_thread)
 		return;
-	scherzo_snd_stream_stop();
-	scherzo_snd_stream_shutdown();
-	pcm_count = 0;
-	last_read = 0;
-	pcm_ptr = ogg_sound_buf;
-	ov_clear(&vf);   /* closes ogg_fp */
-	ogg_fp = NULL;
-	music_is_playing = false;
+	music_run = false;
+	thd_join(music_thread, NULL);
+	music_thread = NULL;
 }
 
 void* interfaceGetSound(int samples_requested, int* samples_returned)
@@ -615,7 +669,7 @@ static void game_sound_start()
 	snd_priming = true;
 	scherzo_snd_stream_init(game_get_sound);
 	snd_rate = gFrontAudioRate;
-	scherzo_snd_stream_start(snd_rate, 1);
+	scherzo_snd_stream_start(snd_rate, 1, 0);
 	/* plus de fil son : voir Front_AudioPush() */
 	snd_thread_run = false;
 	snd_thread = NULL;
@@ -1484,18 +1538,12 @@ static void ShowGameList()
 {
 	in_main_menu_system = true;
 	if (game_loaded)
-		Core_EnsureFree(768 * 1024);	/* covers and music beside a paused game */
+		Core_EnsureFree(1280 * 1024);	/* covers and music beside a paused game */
 	StartMusic();
 	if (ui_choose_game(roms_dir, game_loaded, load_path, sizeof(load_path)))
 		game_pending = true;
 	StopMusic();
 	in_main_menu_system = false;
-}
-
-static void menu_idle()
-{
-	if (music_is_playing)
-		scherzo_snd_stream_poll();
 }
 
 /* ---------------------------------------------------------------------
@@ -1531,7 +1579,6 @@ int main(int argc, char** argv)
 
 	if (dir_exists("/cd/roms"))
 		roms_dir = "/cd/roms";
-	ui_idle = menu_idle;
 	ui_backdrop = backdrop;
 	ui_init();
 	rom_filename[0] = 0;

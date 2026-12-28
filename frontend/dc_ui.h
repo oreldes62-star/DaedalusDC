@@ -4,7 +4,7 @@
    des jeux, reglages, pause. La logique (sauvegardes, etats, son...) reste dans dc_main.cpp. */
 #include "dc_types.h"
 
-#define DAEDALUSDC_VERSION "30"
+#define DAEDALUSDC_VERSION "30.1"
 
 /* une ligne de reglage : soit une valeur parmi « count », soit un sous-ecran */
 struct UiOption
@@ -20,8 +20,7 @@ struct UiOption
 enum UiPause { UI_RESUME, UI_SAVE_STATE, UI_LOAD_STATE, UI_SCREENSHOT, UI_SETTINGS, UI_WRITE_SAVE, UI_RESET, UI_LIST };
 
 bool ui_init();
-/* appele a chaque image du menu (musique) ; fond dessine par dc_main quand un jeu est en pause */
-extern void (*ui_idle)();
+/* fond dessine par dc_main quand un jeu est en pause */
 extern bool (*ui_backdrop)();            /* vrai : l'image du jeu a ete dessinee */
 
 /* ecrans : reviennent quand le joueur a choisi */

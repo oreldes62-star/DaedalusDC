@@ -9,5 +9,9 @@
   du processeur mal reconstruite).
 - Corrige : sans carte SD, sauver un etat echouait par manque de memoire. Le cache de la
   ROM rend maintenant la place necessaire.
+- Corrige : musique du menu qui gresille. Quand le disque repondait lentement, la puce
+  sonore rejouait ses 104 dernieres millisecondes environ une fois par seconde. Une tache
+  a part lit maintenant toute la musique en memoire et garde 370 ms d'avance.
+  Disque ralenti expres dans Flycast : 111 ruptures en 30 s avant, 0 apres.
 - La memoire du code recompile est reservee au demarrage, avant que la memoire soit morcelee.
 

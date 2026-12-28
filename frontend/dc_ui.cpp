@@ -34,7 +34,6 @@ enum { FONT_BIG, FONT_SMALL, FONT_TITLE };
 #define BTN_R (1u << 29)
 #define DIRS (CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_DPAD_LEFT | CONT_DPAD_RIGHT)
 
-void (*ui_idle)() = NULL;
 bool (*ui_backdrop)() = NULL;
 
 static pvr_ptr_t font_tex = NULL;
@@ -267,7 +266,6 @@ static void frame(void (*draw)())
 	draw();
 	pvr_list_finish();
 	pvr_scene_finish();
-	if (ui_idle) ui_idle();
 }
 
 /* ------------------------------------------------------------------ manette */

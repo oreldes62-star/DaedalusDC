@@ -12,7 +12,7 @@ int scherzo_snd_stream_init(void* (*callback)(int, int *));
 void scherzo_snd_stream_shutdown();
 void scherzo_snd_stream_queue_enable();
 void scherzo_snd_stream_queue_disable();
-void scherzo_snd_stream_start(uint32 freq, int st);
+void scherzo_snd_stream_start(uint32 freq, int st, int bytes);
 void scherzo_snd_stream_queue_go();
 void scherzo_snd_stream_stop();
 int scherzo_snd_stream_poll();
