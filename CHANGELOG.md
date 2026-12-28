@@ -8,8 +8,9 @@
   Les aigus sont complets, contrairement au son allege des versions 26 a 28.
   La reverberation est coupee pendant ces moments, comme avant.
 - La reverberation a vide n'est plus calculee.
-- Mesures Flycast, images par seconde, v28 -> v29 : intro de Zelda 10,6 -> 12,7
-  (moments les plus lents 6,3 -> 8,9) ; foret Kokiri 13,2 -> 15,0 (7,5 -> 12,8).
+- Mesures Flycast, images par seconde, v28 -> v29 (10 % les plus lents entre
+  parentheses) : intro de Zelda 10,7 -> 12,7 (6,4 -> 8,9) ; foret Kokiri
+  13,5 -> 14,8 (9,4 -> 12,8) ; course dans le village 14,5 -> 14,7 (11,1 -> 12,3).
   Le son ne prend plus que 129 ms par seconde au lieu de 203 dans l'intro.
   Charge estimee de l'ARM7 : 45 % au plus.
 
