@@ -17,7 +17,8 @@ Licence **GPL v2** (voir `daedalus/copying.txt`).
 - Rendu par le PowerVR : brouillard, découpe alpha (punch-through), fonds précalculés de Zelda,
   rendu hors écran (render-to-texture), tampon d'image conservé (Pokémon Stadium)
 - Saut d'images automatique ou régulier (Steady)
-- Cache de ROM qui prend toute la mémoire libre, lecture anticipée
+- Cache de ROM qui prend toute la mémoire libre, lecture du disque en arrière-plan
+- Consoles accélérées (vitesse étalonnée automatiquement) et consoles à 32 Mo reconnues
 - Sauvegardes EEPROM / SRAM / FlashRAM sur VMU ou carte SD, états (save states)
 - Menu en français : liste des jeux avec jaquettes, favoris, récents, réglages par jeu, pause, À propos
 
@@ -37,7 +38,7 @@ Pas encore essayé sur une vraie console.
 
 ## Télécharger
 
-Dans le dossier [`releases/`](releases/), une version par sous-dossier (la plus récente : `releases/v30/`) :
+Dans le dossier [`releases/`](releases/), une version par sous-dossier (la plus récente : `releases/v31/`) :
 
 - `DaedalusDC_vXX.zip` : le dossier `disque` prêt à remplir, les sources et l'exécutable
 - `DaedalusDC_vXX_sans_roms.cdi` : image disque avec le menu, **sans aucun jeu**

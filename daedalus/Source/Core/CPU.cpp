@@ -204,6 +204,7 @@ SCPUState::SCPUState()
 //*****************************************************************************
 #ifdef DAEDALUS_DC
 #include <kos/thread.h>
+extern u64 Core_TimeUs();
 static u64 gNextVIUs = 0;
 u32  gFrontLagUs = 0;
 u32  Core_VIPeriodUs()      { return u32( gTvRefreshFrequency * 1000000.0f ); }
@@ -211,6 +212,7 @@ u32  Core_CountsPerSecond() { return u32( f32( VI_INTR_CYCLES ) / gTvRefreshFreq
 u32  CPU_GetEvents( u32 * out, u32 max )
 {
 	u32 n = 0;
+	extern void DMA_PI_Finish(); DMA_PI_Finish();	// pas de transfert en cours dans un etat
 	for( CPUEvent * e = gpFirstCPUEvent; e && n < max; e = e->pNext, n++ ) { out[ n * 2 ] = e->mCount; out[ n * 2 + 1 ] = e->mEventType; }
 	return n;
 }
@@ -964,11 +966,13 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 			// Limiteur : ne pas depasser 50/60 Hz quand la machine est en avance.
 			// Le retard sert au saut d'images automatique.
 			{
-				u64 t = timer_us_gettime64();
+				extern u64 Core_TimeUs(); extern void Core_ClockCheck();
+				Core_ClockCheck();
+				u64 t = Core_TimeUs();
 				s64 d = s64( gNextVIUs - t );
 				if( gNextVIUs == 0 || d > 100000 ) gNextVIUs = t;
 #ifndef DC_BENCH
-				else if( d > 0 ) { u64 t0 = t; while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = timer_us_gettime64(); } while( timer_us_gettime64() < gNextVIUs ) ; t = gNextVIUs; gSleepUs += u32( t - t0 ); }
+				else if( d > 0 ) { u64 t0 = t; while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = Core_TimeUs(); } while( Core_TimeUs() < gNextVIUs ) ; t = gNextVIUs; gSleepUs += u32( t - t0 ); }
 #endif
 				// En retard : on garde une avance de 100 ms a rattraper, pour ne pas
 				// attendre sur les images legeres alors que la moyenne est trop lente
@@ -986,7 +990,7 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 			{
 				extern u32 gRDPFrame;
 				static u64 stat_t0 = 0; static u32 stat_vi = 0, stat_dl = 0;
-				NTiming::GetPreciseTime( &now );
+				now = Core_TimeUs() / 1000;
 				if( stat_t0 == 0 ) { stat_t0 = now; stat_vi = gVerticalInterrupts; stat_dl = gRDPFrame; }
 				else if( now - stat_t0 >= 1000 )
 				{
@@ -1119,6 +1123,9 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 			g_qwCPR[0][C0_CAUSE]._u64 |= CAUSE_IP8;
 			CPU_AddJob( CPU_CHECK_INTERRUPTS );
 		}
+		break;
+	case CPU_EVENT_PI:
+		{ extern void DMA_PI_Poll(); DMA_PI_Poll(); }
 		break;
 	default:
 		NODEFAULT;
@@ -1699,6 +1706,12 @@ template < bool DynaRec, bool TraceEnabled, bool RunRSP > void CPU_Go()
 			break;
 		}
 #ifdef DAEDALUS_DC
+		else if (gCPUState.StuffToDo & CPU_PI_WAIT)
+		{
+			// ici et pas dans l'ecriture du registre : le compteur de la boucle rapide est a jour
+			CPU_ClearJob( CPU_PI_WAIT );
+			CPU_AddEvent( 1000, CPU_EVENT_PI );
+		}
 		else if (gCPUState.StuffToDo & CPU_FRONT)
 		{
 			CPU_ClearJob( CPU_FRONT );

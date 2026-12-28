@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "FrontDC.h"
 
 #include "DMA.h"
+#include <kos/thread.h>
 #include "Memory.h"
 #include "RSP.h"
 #include "RSP_HLE.h"
@@ -341,6 +342,55 @@ bool DMA_HandleTransfer( u8 * p_dst, u32 dst_offset, u32 dst_size, const u8 * p_
 //*****************************************************************************
 //
 //*****************************************************************************
+// Lecture de la cartouche sans arreter le jeu : quand les donnees ne sont pas en memoire,
+// un fil les lit sur le disque et l'interruption PI n'arrive qu'a la fin, comme sur la
+// Nintendo 64. Le jeu continue (image, son) au lieu de se figer.
+#ifdef DC_SYNCDISC
+static const bool gFrontSyncDisc = true;
+#else
+static const bool gFrontSyncDisc = false;
+#endif
+static bool sPiPending = false;		// transfert en attente du disque
+static u32  sPiMem, sPiCart, sPiLen;
+static const u32 PI_POLL = 23000;		// ~0,5 ms de temps emule entre deux controles
+// Une attente trop longue ferait deborder les files de messages des jeux (Zelda : 8 retours
+// d'image, la fin d'une image dessinee est alors perdue et le jeu se croit plante). Au-dela
+// de quelques VI d'affilee, on finit la lecture sur place, sans faire avancer le jeu.
+static const u32 PI_MAX_VI = 4;
+extern u64 Core_TimeUs();
+static u64  sPiT0 = 0;				// debut, en temps reel
+static u32  sPiPolls = 0;
+static u32  sPiStart = 0, sPiEnd = 0, sPiBudget = PI_MAX_VI;
+static bool PiRomOffset( u32 cart, u32 * off )
+{
+	if( IsDom1Addr1( cart ) ) { *off = cart - PI_DOM1_ADDR1; return true; }
+	if( IsDom1Addr2( cart ) ) { *off = cart - PI_DOM1_ADDR2; return true; }		// la cartouche, en pratique
+	return false;
+}
+static void PiDone()
+{
+	sPiPending = false;
+	sPiEnd = CPU_GetVerticalInterruptCount();
+	sPiBudget -= sPiEnd - sPiStart < sPiBudget ? sPiEnd - sPiStart : sPiBudget;
+	if( RomBuffer::CopyToRam( g_pu8RamBase, sPiMem, gRamSize, sPiCart, sPiLen ) )
+		{ extern void Dynarec_InvalidateRange( u32, u32 ); Dynarec_InvalidateRange( sPiMem, sPiLen ); }
+	Memory_PI_ClrRegisterBits(PI_STATUS_REG, PI_STATUS_DMA_BUSY | PI_STATUS_IO_BUSY);
+	Memory_MI_SetRegisterBits(MI_INTR_REG, MI_INTR_PI);
+	R4300_Interrupt_UpdateCause3();
+}
+void DMA_PI_Poll()					// evenement CPU_EVENT_PI
+{
+	if( !sPiPending ) return;
+	// Jeu inactif : le temps emule file sans rien produire et mange l'avance permise.
+	// Il ne doit pas depasser le temps reel : on dort en attendant le disque.
+	sPiPolls++;
+	while( !RomBuffer::Prepare( sPiCart, sPiLen ) && s64( sPiPolls * 500 - ( Core_TimeUs() - sPiT0 ) ) > 0 ) thd_sleep( 1 );
+	if( RomBuffer::Prepare( sPiCart, sPiLen ) || CPU_GetVerticalInterruptCount() - sPiStart >= sPiBudget ) PiDone();
+	else CPU_AddEvent( PI_POLL, CPU_EVENT_PI );
+}
+void DMA_PI_Finish() { if( sPiPending ) PiDone(); }		// tout de suite (etat sauvegarde, autre transfert)
+void DMA_PI_Reset()  { sPiPending = false; }
+
 void DMA_PI_CopyToRDRAM()
 {
 	u32 mem_address  = Memory_PI_GetRegister(PI_DRAM_ADDR_REG) & 0x00FFFFFF;
@@ -351,9 +401,22 @@ void DMA_PI_CopyToRDRAM()
 
 	bool copy_succeeded;
 #ifdef DC_PILOG
-	{ u32 vv = CPU_GetVerticalInterruptCount(); if( vv >= DC_PILOG && vv < DC_PILOG+1200 ) dbgio_printf( "PI %08lx -> %06lx len %lx vi=%lu\n", (unsigned long)cart_address, (unsigned long)mem_address, (unsigned long)pi_length_reg, (unsigned long)vv ); }
+	{ u32 vv = CPU_GetVerticalInterruptCount(); if( vv >= DC_PILOG && vv < DC_PILOG+30000 ) dbgio_printf( "PI %08lx -> %06lx len %lx vi=%lu\n", (unsigned long)cart_address, (unsigned long)mem_address, (unsigned long)pi_length_reg, (unsigned long)vv ); }
 #endif
 
+	{
+		u32 off;
+		DMA_PI_Finish();
+		const u32 vi = CPU_GetVerticalInterruptCount();
+		if( vi - sPiEnd > 2 * PI_MAX_VI ) sPiBudget = PI_MAX_VI;	// les files se sont videes
+		if( !gFrontSyncDisc && sPiBudget && PiRomOffset( cart_address, &off ) && !RomBuffer::Prepare( off, pi_length_reg ) )
+		{
+			sPiPending = true; sPiMem = mem_address; sPiCart = off; sPiLen = pi_length_reg; sPiStart = vi; sPiT0 = Core_TimeUs(); sPiPolls = 0;
+			Memory_PI_SetRegisterBits(PI_STATUS_REG, PI_STATUS_DMA_BUSY | PI_STATUS_IO_BUSY);
+			CPU_AddJob( CPU_PI_WAIT );
+			return;
+		}
+	}
 	if ( IsDom2Addr1( cart_address ) )
 	{
 		//DBGConsole_Msg(0, "[YReading from Cart domain 2/addr1]");

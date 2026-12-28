@@ -365,6 +365,12 @@ void * RomBuffer::GetAddressRaw( u32 rom_start )
 //*****************************************************************************
 //
 //*****************************************************************************
+// Vrai si ces octets sont deja en memoire ; sinon le fil du disque est lance
+bool RomBuffer::Prepare( u32 src_offset, u32 length )
+{
+	return IsRomAddressFixed() || !spRomFileCache || src_offset >= sRomSize || spRomFileCache->Prepare( src_offset, length );
+}
+
 bool RomBuffer::CopyToRam( u8 * p_dst, u32 dst_offset, u32 dst_size, u32 src_offset, u32 length )
 {
 	if( IsRomAddressFixed() )

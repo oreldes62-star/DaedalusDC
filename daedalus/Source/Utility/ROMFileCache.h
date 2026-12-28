@@ -37,7 +37,14 @@ class ROMFileCache
 
 		bool				GetChunk( u32 rom_offset, u8 ** p_p_chunk_base, u32 * p_chunk_offset, u32 * p_chunk_size );
 
+		bool				Prepare( u32 rom_offset, u32 length );	// lecture en arriere-plan ; vrai si tout est la
+		void				FinishJob();							// attend la lecture en cours
+
 	private:
+		bool				StartJob( u32 chunk );
+		bool				StepJob( bool wait );
+		bool				WaitChunk( u32 chunk );
+		CacheIdx			OldestSlot() const;
 		void				PurgeChunk( CacheIdx cache_idx );
 
 		CacheIdx			GetCacheIndex( u32 address );

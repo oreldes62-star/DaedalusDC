@@ -2,6 +2,7 @@
    Tout est dessine par le PowerVR avec une seule texture de 64 Ko (ui_font.h). */
 #include "dc_kos.h"
 #include <dc/pvr.h>
+#include <arch/arch.h>
 #include <dc/video.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -546,7 +547,7 @@ void ui_about()
 	for (;;)
 	{
 		struct mallinfo mi = mallinfo();
-		snprintf(g_mem, sizeof(g_mem), "%lu Ko sur 16 Mo", (unsigned long) ((mi.fordblks + (0x8d000000u - 0x10000u - (uint32) sbrk(0))) / 1024));
+		snprintf(g_mem, sizeof(g_mem), "%lu Ko sur %d Mo", (unsigned long) ((mi.fordblks + (_arch_mem_top - 0x10000u - (uint32) sbrk(0))) / 1024), DBL_MEM ? 32 : 16);
 		snprintf(g_vram, sizeof(g_vram), "%lu Ko sur 8 Mo", (unsigned long) (pvr_mem_available() / 1024));
 		frame(draw_about);
 		pvr_get_stats(&st);

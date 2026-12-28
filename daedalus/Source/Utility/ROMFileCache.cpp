@@ -20,6 +20,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "stdafx.h"
 #include <malloc.h>
 #include <new>
+#include <kos/thread.h>
+#include <kos/sem.h>
+#include <kos/dbgio.h>
+extern u32 CPU_GetVerticalInterruptCount();
 #include "ROMFileCache.h"
 #ifdef DC_STAT
 #include <arch/timer.h>
@@ -163,6 +167,8 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 //*****************************************************************************
 ROMFileCache::~ROMFileCache()
 {
+	FinishJob();
+	{ extern void DMA_PI_Reset(); DMA_PI_Reset(); }
 	delete mpROMFile;
 	for( u32 i = 0; i < mNumSeg; i++ ) free( mpSeg[ i ] );
 	if( sInstance == this ) { sInstance = NULL; std::set_new_handler( NULL ); }
@@ -218,6 +224,147 @@ void	ROMFileCache::PurgeChunk( CacheIdx cache_idx )
 }
 
 //*****************************************************************************
+//	Fil de lecture : lit une suite de blocs droit dans leurs emplacements,
+//	reserves par le fil du jeu, qui seul touche aux tables du cache.
+//*****************************************************************************
+namespace
+{
+	struct SJob { u32 chunk, count, last; ROMFile * file; u8 * dst[ READ_AHEAD ]; u32 slot[ READ_AHEAD ]; volatile bool ok[ READ_AHEAD ]; };
+	SJob				sJob;
+	bool				sJobActive = false;		// pour le fil du jeu
+	u32					sJobInst = 0;			// blocs deja ranges par le fil du jeu
+	volatile bool		sJobCancel = false;
+	semaphore_t			sJobStart = SEM_INITIALIZER( 0 ), sJobStep = SEM_INITIALIZER( 0 );
+	kthread_t *			sReader = NULL;
+
+	void LogRead( u32 chunk, u32 n )
+	{
+#ifdef DC_STAT
+		dbgio_printf( "[LU] %lu %lu vi=%lu\n", chunk, n, CPU_GetVerticalInterruptCount() );
+#endif
+	}
+	void SlowDisc( u32 bytes, bool seek = true )					// essais : lecteur reel (acces 60 ms, 1 Mo/s)
+	{
+#ifdef DC_SLOWROM
+		thd_sleep( ( seek ? 60 : 0 ) + bytes / 1024 );
+#endif
+	}
+	void * ReaderThread( void * )
+	{
+		for( ;; )
+		{
+			sem_wait( &sJobStart );
+			for( u32 c = 0; c < sJob.count; c++ )
+			{
+				sJob.ok[ c ] = false;
+				if( !sJobCancel )
+				{
+					SlowDisc( CHUNK_SIZE, c == 0 );
+					sJob.ok[ c ] = sJob.file->ReadChunk( ( sJob.chunk + c ) * CHUNK_SIZE, sJob.dst[ c ], CHUNK_SIZE )
+						|| sJob.chunk + c + 1 == sJob.last;		// fin de la ROM : bloc incomplet
+				}
+				sem_signal( &sJobStep );
+			}
+		}
+		return NULL;
+	}
+}
+
+ROMFileCache::CacheIdx	ROMFileCache::OldestSlot() const
+{
+	CacheIdx selected_idx( 0 );
+	u32 oldest_timestamp( ~0u );
+	for( CacheIdx i = 0; i < mCacheSize; ++i )
+	{
+		u32 timestamp( mpChunkInfo[ i ].LastUseIdx );
+		if( timestamp < oldest_timestamp ) { oldest_timestamp = timestamp; selected_idx = i; }
+	}
+	return selected_idx;
+}
+
+static u32 sNextSeq = ~0u;
+
+bool	ROMFileCache::StartJob( u32 chunk )
+{
+	if( !sReader )
+	{
+		// au-dessus du jeu : il dort presque tout le temps, le lecteur travaille seul (DMA)
+		kthread_attr_t attr = { false, 16 * 1024, NULL, PRIO_DEFAULT - 1, "cartouche", false };
+		sReader = thd_create_ex( &attr, ReaderThread, NULL );
+		if( !sReader ) return false;
+	}
+	const u32 ahead = ( chunk == sNextSeq ) ? READ_AHEAD : 2;
+	u32 count = 1;
+	while( count < ahead && chunk + count < mChunkMapEntries && mpChunkMap[ chunk + count ] == INVALID_IDX ) count++;
+	sJob.chunk = chunk; sJob.count = count; sJob.file = mpROMFile; sJob.last = mChunkMapEntries;
+	for( u32 c = 0; c < count; c++ )
+	{
+		CacheIdx s = OldestSlot();
+		PurgeChunk( s );
+		mpChunkInfo[ s ].LastUseIdx = ~0u;		// reserve : jamais choisi
+		sJob.slot[ c ] = s; sJob.dst[ c ] = ChunkPtr( s );
+	}
+	sNextSeq = chunk + count;
+	gRomChunkReads += count; LogRead( chunk, count );
+	sJobInst = 0; sJobCancel = false; sJobActive = true;
+	sem_signal( &sJobStart );
+	return true;
+}
+
+// Range le prochain bloc lu. Faux s'il n'y en a pas (ou pas encore)
+bool	ROMFileCache::StepJob( bool wait )
+{
+	if( !sJobActive ) return false;
+	if( wait ) sem_wait( &sJobStep ); else if( sem_trywait( &sJobStep ) < 0 ) return false;
+	const u32 c = sJobInst++;
+	SChunkInfo & info( mpChunkInfo[ sJob.slot[ c ] ] );
+	if( sJob.ok[ c ] )
+	{
+		info.StartOffset = ( sJob.chunk + c ) * CHUNK_SIZE;
+		info.LastUseIdx = ++mMRUIdx;
+		mpChunkMap[ sJob.chunk + c ] = CacheIdx( sJob.slot[ c ] );
+	}
+	else
+		{ info.StartOffset = INVALID_ADDRESS; info.LastUseIdx = 0; }
+	if( sJobInst >= sJob.count ) sJobActive = false;
+	return true;
+}
+void	ROMFileCache::FinishJob() { sJobCancel = true; while( StepJob( true ) ) {} }
+
+// Attend ce bloc, et lui seul : la suite de la lecture continue en arriere-plan
+bool	ROMFileCache::WaitChunk( u32 chunk )
+{
+	for( int tries = 0; tries < 3; tries++ )
+	{
+		if( sJobActive && ( chunk < sJob.chunk + sJobInst || chunk >= sJob.chunk + sJob.count ) ) FinishJob();	// il lit autre chose
+		if( !sJobActive && mpChunkMap[ chunk ] == INVALID_IDX && !StartJob( chunk ) ) return false;
+		while( mpChunkMap[ chunk ] == INVALID_IDX && StepJob( true ) ) {}
+		if( mpChunkMap[ chunk ] != INVALID_IDX ) return true;
+	}
+	return false;
+}
+
+bool	ROMFileCache::Prepare( u32 rom_offset, u32 length )
+{
+	while( StepJob( false ) ) {}
+	if( !length ) return true;
+	u32 first = AddressToChunkMapIndex( rom_offset ), last = AddressToChunkMapIndex( rom_offset + length - 1 );
+	if( last >= mChunkMapEntries ) last = mChunkMapEntries - 1;
+	if( last - first + 1 > mCacheSize / 4 ) return true;		// enorme : lecture directe, morceau par morceau
+	u32 missing = ~0u;
+	for( u32 c = first; c <= last; c++ )
+	{
+		CacheIdx i = mpChunkMap[ c ];
+		if( i == INVALID_IDX ) { if( missing == ~0u ) missing = c; }
+		else mpChunkInfo[ i ].LastUseIdx = ++mMRUIdx;		// garde ce qui est deja la jusqu'a la copie
+	}
+	if( missing == ~0u ) return true;
+	if( !sJobActive ) return !StartJob( missing );
+	if( missing < sJob.chunk + sJobInst || missing >= sJob.chunk + sJob.count ) sJobCancel = true;	// il lit autre chose : qu'il se libere
+	return false;
+}
+
+//*****************************************************************************
 //
 //*****************************************************************************
 ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
@@ -229,13 +376,26 @@ ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
 	//	Check if this chunk is already cached, load if necessary
 	//
 	CacheIdx	idx( mpChunkMap[ chunk_map_idx ] );
+#ifdef DC_SYNCDISC
+	if( sJobActive ) FinishJob();
+#else
+	if( idx == INVALID_IDX )
+	{
+#ifdef DC_STAT
+		extern u32 gHang[]; const u64 t = timer_us_gettime64();
+#endif
+		WaitChunk( chunk_map_idx ); idx = mpChunkMap[ chunk_map_idx ];
+#ifdef DC_STAT
+		gHang[ 6 ] += u32( timer_us_gettime64() - t ); gHang[ 7 ]++;
+#endif
+	}
+#endif
 	if(idx == INVALID_IDX)
 	{
 		// Lecture anticipee : les blocs suivants absents viennent avec celui-ci,
 		// en une seule requete au lecteur (les jeux lisent souvent en sequence)
 		// Lecture anticipee longue seulement si la lecture suit la precedente
 		// (chargement d'un decor) ; un acces isole lit peu, le jeu attend moins
-		static u32 sNextSeq = ~0u;
 #ifdef DC_STAT
 		extern u32 gHang[]; struct T { u64 t; T() : t( timer_us_gettime64() ) {} ~T() { gHang[ 6 ] += u32( timer_us_gettime64() - t ); gHang[ 7 ]++; } } t_;
 #endif
@@ -246,13 +406,7 @@ ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
 		CacheIdx slots[ READ_AHEAD ];
 		for( u32 c = 0; c < count; c++ )
 		{
-			CacheIdx selected_idx( 0 );
-			u32 oldest_timestamp( ~0u );
-			for( CacheIdx i = 0; i < mCacheSize; ++i )
-			{
-				u32 timestamp( mpChunkInfo[ i ].LastUseIdx );
-				if( timestamp < oldest_timestamp ) { oldest_timestamp = timestamp; selected_idx = i; }
-			}
+			CacheIdx selected_idx( OldestSlot() );
 			PurgeChunk( selected_idx );
 			SChunkInfo & chunk_info( mpChunkInfo[ selected_idx ] );
 			chunk_info.StartOffset = ( chunk_map_idx + c ) * CHUNK_SIZE;
@@ -262,6 +416,7 @@ ROMFileCache::CacheIdx	ROMFileCache::GetCacheIndex( u32 address )
 		}
 		// Lecture groupee dans un tampon puis repartition (les emplacements ne se suivent pas)
 		static u8 * sTemp = NULL;
+		LogRead( chunk_map_idx, count ); SlowDisc( count * CHUNK_SIZE );
 		if( !sTemp ) sTemp = (u8 *)memalign( 32, READ_AHEAD * CHUNK_SIZE );
 		if( sTemp && count > 1 )
 		{
@@ -321,6 +476,7 @@ u8 * ROMFileCache::ChunkPtr( u32 idx ) const
 bool ROMFileCache::ReleaseSegment()
 {
 	if( mAliveSeg <= MIN_CHUNKS / SEG_CHUNKS ) return false;
+	FinishJob();
 	u32 seg = mNumSeg;
 	while( seg > 0 && !mpSeg[ seg - 1 ] ) seg--;
 	if( !seg ) return false;

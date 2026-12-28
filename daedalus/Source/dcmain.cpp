@@ -7,6 +7,7 @@
 #include <kos/dbgio.h>
 #include <arch/timer.h>
 #include <zlib.h>
+#include <dc/pvr.h>
 #include <string.h>
 
 #include "Core/FrontDC.h"
@@ -73,4 +74,40 @@ unsigned Emu_RomKey()
 	unsigned k[ 3 ] = { g_ROM.rh.CRC1, g_ROM.rh.CRC2, g_ROM.rh.CountryID };
 	return crc32( 0, (const Bytef *)k, 12 );
 }
-u64 Core_TimeUs() { return timer_us_gettime64(); }
+// Temps reel en microsecondes. Les compteurs du SH4 suivent son horloge : sur une console
+// acceleree de 20 %, ils avancent 20 % trop vite et le jeu avec eux. L'image, elle, bat
+// toujours a 59,94 Hz : elle sert d'etalon, mesuree en permanence (interrupteur en marche).
+static u32 sClkScale = 65536;		// 16.16, microsecondes reelles par microseconde lue
+static u64 sClkRaw = 0, sClkReal = 0;
+u64 Core_TimeUs()
+{
+	return sClkReal + ( ( ( timer_us_gettime64() - sClkRaw ) * sClkScale ) >> 16 );
+}
+u32 Core_ClockScale() { return sClkScale; }
+void Core_ClockCheck()				// a chaque VI emule, et au demarrage
+{
+	static u32 v0 = 0; static u64 t0 = 0; static bool init = false;
+	pvr_stats_t st;
+	pvr_get_stats( &st );
+	u32 v = st.vbl_count;
+	if( init && v - v0 < 90 ) return;
+	u64 t = timer_us_gettime64();
+	if( init && v - v0 < 600 )
+	{
+		u64 want = u64( v - v0 ) * 1668335 / 100, got = t - t0;	// 59,94 Hz
+		u32 k = got ? u32( ( want << 16 ) / got ) : 65536;
+		// sous 3 % : imprecision de la mesure (ou ecran a 60 Hz) ; hors limites : mesure perdue
+		if( k > 63570 && k < 67500 ) k = 65536;
+		s32 d = s32( k - sClkScale );
+		static u32 last = 0; s32 e = s32( k - last ); last = k;
+		if( k > 36000 && k < 80000 && ( d > 1300 || d < -1300 ) && e < 700 && e > -700 )	// deux mesures d'accord
+		{
+			u64 now = Core_TimeUs();
+			sClkRaw = timer_us_gettime64(); sClkReal = now; sClkScale = k;
+#if defined(DC_STAT) || defined(DC_MENULOG)
+			dbgio_printf( "[HORLOGE] SH4 a %lu MHz\n", 200u * 65536u / k );
+#endif
+		}
+	}
+	init = true; v0 = v; t0 = t;
+}
