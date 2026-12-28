@@ -401,7 +401,15 @@ void DMA_PI_CopyToRDRAM()
 
 	bool copy_succeeded;
 #ifdef DC_PILOG
-	{ u32 vv = CPU_GetVerticalInterruptCount(); if( vv >= DC_PILOG && vv < DC_PILOG+30000 ) dbgio_printf( "PI %08lx -> %06lx len %lx vi=%lu\n", (unsigned long)cart_address, (unsigned long)mem_address, (unsigned long)pi_length_reg, (unsigned long)vv ); }
+	{	// chaque secteur de 2 Ko une fois par 100 VI
+		static u32 seen[ 32768 ]; const u32 vv = CPU_GetVerticalInterruptCount() + 101;
+		const u32 c = ( cart_address & 0x0fffffff ) / 2048 & 32767, d = ( ( cart_address & 0x0fffffff ) + pi_length_reg - 1 ) / 2048 & 32767;
+		if( vv - seen[ c ] > 100 || vv - seen[ d ] > 100 )
+		{
+			seen[ c ] = seen[ d ] = vv;
+			dbgio_printf( "PI %08lx -> %06lx len %lx vi=%lu\n", (unsigned long)cart_address, (unsigned long)mem_address, (unsigned long)pi_length_reg, (unsigned long)vv - 101 );
+		}
+	}
 #endif
 
 	{

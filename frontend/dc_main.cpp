@@ -488,7 +488,10 @@ static bool skip_decide()
 #endif
 	// Retard leger : 1 image sautee sur 2 ; gros retard : jusqu'a DC_SKIPMAX d'affilee
 	uint32 max_row = gFrontLagUs > Core_VIPeriodUs() * 4 ? DC_SKIPMAX : 1;
-	if (gFrontLagUs > Core_VIPeriodUs() * 3 / 2 && in_row < max_row)
+#ifndef DC_SKIPTH
+#define DC_SKIPTH 5	/* demi-VI de retard admis : le tampon du son couvre, sauter plus tot perdait des images pour rien */
+#endif
+	if (gFrontLagUs > Core_VIPeriodUs() * DC_SKIPTH / 2 && in_row < max_row)
 	{
 		++in_row;
 		return true;
@@ -509,7 +512,7 @@ bool Front_SkipFrame()
 	   avec moins d'un saut sur 15, de plus en plus long si le jeu rechute juste apres. */
 	{
 		static int32 score = 0; static uint32 calm = 0, hold = 200, since_off = 100000;
-		if ((skip && gFrontSkip == 0) || gFrontLagUs > Core_VIPeriodUs() * 2) { calm = calm > 15 ? calm - 15 : 0; score += 3; if (score > 40) score = 40; }
+		if ((skip && gFrontSkip == 0) || gFrontLagUs > Core_VIPeriodUs() * (DC_SKIPTH + 1) / 2) { calm = calm > 15 ? calm - 15 : 0; score += 3; if (score > 40) score = 40; }
 		else { ++calm; if (score > 0) --score; }
 		if (since_off < 100000) ++since_off;
 		if (score > 12 && !gAudioLag)
@@ -834,6 +837,7 @@ static void flush_saves()
 			if (r < 0) done = -1;
 			else if (r > 0 && done == 0) done = 1;
 		}
+	Core_CacheGrow();
 	if (done > 0)
 		toast(storage_is_sd() ? "Partie sauvegardée (carte SD)" : "Partie sauvegardée (VMU)");
 	else if (done < 0)
@@ -1458,10 +1462,27 @@ void Front_MenuCombo()
 	Emu_Service();
 }
 
+static int cache_grow = 0;
+
 /* every vertical blank of the N64 */
 void Front_VBlank()
 {
+#if defined(DC_DUMPSTATE) || defined(DC_LOADSTATE)
+	{
+		extern int test_state_req(int);
+		static uint32 n = 0;
+		++n;
+#ifdef DC_DUMPSTATE
+		if (n == DC_DUMPSTATE) test_state_req(1);
+#else
+		if (n == 60) test_state_req(2);
+#endif
+	}
+#endif
 	fps_update();
+	/* la memoire que le jeu laisse sert au cache */
+	++cache_grow;
+	if (cache_grow == 750 || cache_grow == 3000) Core_CacheGrow();
 	static int poll = 0;
 	if (++poll >= 6)      /* also when the game does not read its pads */
 	{
@@ -1486,8 +1507,75 @@ void Front_VBlank()
 }
 
 /* between two instructions of the game: anything may be done here */
+#if defined(DC_DUMPSTATE) || defined(DC_LOADSTATE)
+/* tests only: the state goes out through the serial port once, then comes back from the disc */
+static int test_state = 0;
+int test_state_req(int k)
+{
+	test_state = k;
+	Emu_Service();
+	return 0;
+}
+static void test_state_service()
+{
+	if (test_state == 1)
+	{
+		state_save(1);
+		/* the test emulator writes the whole RAM to a file when it stops */
+		for (uint32 k = 0; k * CHUNK < mem_state_size; ++k)
+			dbgio_printf("[ETATBLOC] %lu %p\n", (unsigned long) k, mem_state[k]);
+		dbgio_printf("[ETATFIN] %lu\n", (unsigned long) mem_state_size);
+		dcache_purge_all();
+		for (;;) thd_sleep(1000);
+	}
+	else if (test_state == 2)
+	{
+		file_t fd = fs_open("/cd/state.bin", O_RDONLY);
+		if (fd != FILEHND_INVALID)
+		{
+			mem_state_free();
+			mem_state_size = fs_total(fd);
+			for (uint32 o = 0; o < mem_state_size; o += CHUNK)
+			{
+				Core_EnsureFree(CHUNK + 64 * 1024);
+				mem_state[o / CHUNK] = (uint8*) memalign(32, CHUNK);
+				fs_read(fd, mem_state[o / CHUNK], mem_state_size - o < CHUNK ? mem_state_size - o : CHUNK);
+			}
+			fs_close(fd);
+			mem_state_crc = rom_crc;
+			dbgio_printf("[ETATLU] %d\n", state_load(1));
+#ifdef DC_SWORD
+			{
+				/* Zelda: Link already has his sword */
+				extern void* g_pMemoryBuffers[]; uint8* r = (uint8*) g_pMemoryBuffers[DC_SWORD];
+#define RB(o) r[(o) ^ 3]
+				for (uint32 o = 0x100000; o < 0x130000; o += 4)
+					if (RB(o) == 'Z' && RB(o+1) == 'E' && RB(o+2) == 'L' && RB(o+3) == 'D' && RB(o+4) == 'A' && RB(o+5) == 'Z')
+					{
+						uint32 b = o - 0x1C;
+						dbgio_printf("[EPEE] %lx vie %d\n", (unsigned long) b, RB(b + 0x31));
+						RB(b + 0x68) = 0x3B; RB(b + 0x71) |= 1; RB(b + 0x9D) |= 1;
+						RB(b + 0x71) |= 0x10; RB(b + 0x9D) |= 0x10;
+					}
+			}
+#endif
+			mem_state_free();
+		}
+	}
+	test_state = 0;
+	Core_CacheGrow();
+}
+#endif
+
 void Front_Service()
 {
+#if defined(DC_DUMPSTATE) || defined(DC_LOADSTATE)
+	if (test_state)
+	{
+		test_state_service();
+		return;
+	}
+#endif
 	if (gFrontRequest == FRONT_NONE)
 	{
 		if (request_time)
@@ -1518,6 +1606,11 @@ void Front_Service()
 	ui_wait_release();
 	ui_free_list();
 	picture_free();
+	if (!game_pending)
+	{
+		boxart_release();
+		Core_CacheGrow();
+	}
 	gFrontRequest = FRONT_NONE;
 	request_time = 0;
 	fps_window_start = 0;
@@ -1637,6 +1730,7 @@ int main(int argc, char** argv)
 #ifdef DC_TESTSND
 		gFrontSound = DC_TESTSND != 0; gAudioEco = DC_TESTSND == 2;
 #endif
+		cache_grow = 0;
 		toast("L + R + Start : menu", 5000);
 		fps_window_start = 0;
 		game_sound_start();

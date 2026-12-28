@@ -382,6 +382,16 @@ bool RomBuffer::CopyToRam( u8 * p_dst, u32 dst_offset, u32 dst_size, u32 src_off
 	}
 	else
 	{
+		if( length && spRomFileCache->AllHot( src_offset, length ) )
+		{
+			while( length > 0 )
+			{
+				const u32 o( src_offset % ROMFileCache::HOT_SIZE ), n( daedalus::Min( length, ROMFileCache::HOT_SIZE - o ) );
+				if( !DMA_HandleTransfer( p_dst, dst_offset, dst_size, spRomFileCache->Hot( src_offset - o ), o, ROMFileCache::HOT_SIZE, n ) ) return false;
+				dst_offset += n; src_offset += n; length -= n;
+			}
+			return true;
+		}
 		while(length > 0)
 		{
 			u8 *	p_chunk_base;

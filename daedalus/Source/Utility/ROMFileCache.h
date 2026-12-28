@@ -40,7 +40,26 @@ class ROMFileCache
 		bool				Prepare( u32 rom_offset, u32 length );	// lecture en arriere-plan ; vrai si tout est la
 		void				FinishJob();							// attend la lecture en cours
 
+		u8 *				Hot( u32 rom_offset ) const				// octets toujours en memoire (voir ROMHot.inl)
+		{
+			const u32 s( rom_offset / HOT_SIZE );
+			return s < mHotEnd && mpHotMap[ s ] ? mpHot + ( mpHotMap[ s ] - 1 ) * HOT_SIZE + rom_offset % HOT_SIZE : NULL;
+		}
+		bool				AllHot( u32 rom_offset, u32 length ) const
+		{
+			if( length > 2 * HOT_SIZE ) return false;
+			for( u32 a = rom_offset / HOT_SIZE; a <= ( rom_offset + length - 1 ) / HOT_SIZE; a++ )
+				if( a >= mHotEnd || !mpHotMap[ a ] ) return false;
+			return true;
+		}
+		enum { HOT_SIZE = 2048 };
+
 	private:
+		void				LoadHot( u32 rom_size );
+		u8 *				mpHot;
+		u16 *				mpHotMap;
+		u32					mHotEnd;
+
 		bool				StartJob( u32 chunk );
 		bool				StepJob( bool wait );
 		bool				WaitChunk( u32 chunk );
@@ -61,6 +80,7 @@ class ROMFileCache
 		u8 *				ChunkPtr( u32 idx ) const;
 	public:
 		bool				ReleaseSegment();	// rend 512 Ko (manque de memoire)
+		void				Grow();				// les reprend
 	private:
 		SChunkInfo *		mpChunkInfo;		// Info about which region a chunk is allocated to
 

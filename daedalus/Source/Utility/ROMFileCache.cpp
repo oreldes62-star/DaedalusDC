@@ -84,8 +84,57 @@ struct SChunkInfo
 //*****************************************************************************
 //
 //*****************************************************************************
+#include "ROMHot.inl"
+
+// Garde en memoire les petits morceaux dont le jeu a besoin d'un coup, au milieu de l'action
+// (gestes, voix, bruitages) : la premiere fois ne fait plus attendre le disque
+void ROMFileCache::LoadHot( u32 rom_size )
+{
+	u8 * tmp = (u8 *)memalign( 32, CHUNK_SIZE );
+	if( !tmp ) return;
+	if( mpROMFile->ReadChunk( 0, tmp, CHUNK_SIZE ) )
+	{
+		const u32 crc = *(u32 *)( tmp + 0x10 );
+		for( u32 g = 0; g < sizeof( sHotGames ) / sizeof( sHotGames[ 0 ] ); g++ )
+		{
+			const SHotGame & h( sHotGames[ g ] );
+			if( h.crc != crc || !h.count ) continue;
+			u32 total = 0;
+			for( u32 i = 0; i < h.count; i++ ) total += h.list[ i * 2 + 1 ];
+			const u32 end = h.list[ h.count * 2 - 2 ] + h.list[ h.count * 2 - 1 ];
+			if( end * HOT_SIZE > rom_size ) break;
+			mpHot = (u8 *)memalign( 32, total * HOT_SIZE );
+			mpHotMap = (u16 *)calloc( end, 2 );
+			if( !mpHot || !mpHotMap ) { free( mpHot ); free( mpHotMap ); mpHot = NULL; mpHotMap = NULL; break; }
+			u32 n = 0, have = 0;
+			for( u32 i = 0; i < h.count; i++ )
+				for( u32 s = h.list[ i * 2 ], e = s + h.list[ i * 2 + 1 ]; s < e; s++ )
+				{
+					const u32 c = s * HOT_SIZE / CHUNK_SIZE;
+					if( c != have )
+					{
+						u32 len = rom_size - c * CHUNK_SIZE; if( len > CHUNK_SIZE ) len = CHUNK_SIZE;
+						if( !mpROMFile->ReadChunk( c * CHUNK_SIZE, tmp, len ) ) { have = ~0u; continue; }
+						have = c;
+					}
+					memcpy( mpHot + n * HOT_SIZE, tmp + s * HOT_SIZE % CHUNK_SIZE, HOT_SIZE );
+					mpHotMap[ s ] = ++n;
+				}
+			mHotEnd = end;
+#ifdef DC_STAT
+			printf( "[ROMHOT] %lu Ko\n", n * HOT_SIZE / 1024 );
+#endif
+			break;
+		}
+	}
+	free( tmp );
+}
+
 ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 :	mpROMFile( p_rom_file )
+,	mpHot( NULL )
+,	mpHotMap( NULL )
+,	mHotEnd( 0 )
 ,	mNumSeg( 0 )
 ,	mAliveSeg( 0 )
 ,	mpChunkInfo( NULL )
@@ -95,6 +144,10 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 {
 	u32		rom_size( p_rom_file->GetRomSize() );
 	u32		rom_chunks( daedalus::AlignPow2( rom_size, CHUNK_SIZE ) / CHUNK_SIZE );
+
+#ifndef DC_NOHOT
+	LoadHot( rom_size );
+#endif
 
 	// Le plus de blocs possible, par tranches de 512 Ko, en gardant RESERVE octets libres
 	u32		want( rom_chunks > MAX_SEGS * SEG_CHUNKS ? MAX_SEGS * SEG_CHUNKS : rom_chunks );
@@ -114,6 +167,8 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 	{ struct mallinfo mi = mallinfo(); printf( "cache ROM %u x 512 Ko, occupe %u libre %u\n", (unsigned)mNumSeg, (unsigned)mi.uordblks, (unsigned)mi.fordblks ); }
 #endif
 	mAliveSeg = mNumSeg;
+	// Deux tranches de plus, sans memoire pour l'instant : Grow() les prend si le jeu en laisse
+	for( u32 k = 0; k < 2 && mNumSeg * SEG_CHUNKS < want && mNumSeg < MAX_SEGS; k++ ) mpSeg[ mNumSeg++ ] = NULL;
 	mCacheSize = mNumSeg * SEG_CHUNKS;
 	sInstance = this;
 	std::set_new_handler( NewHandler );
@@ -131,12 +186,12 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 	for(u32 i = 0; i < mCacheSize; ++i)
 	{
 		mpChunkInfo[ i ].StartOffset = INVALID_ADDRESS;
-		mpChunkInfo[ i ].LastUseIdx = 0;
+		mpChunkInfo[ i ].LastUseIdx = mpSeg[ i / SEG_CHUNKS ] ? 0 : ~0u;		// ~0 : jamais choisi
 	}
 
 	// Toute la ROM tient en memoire : lecture d'un trait maintenant, plus
 	// aucun acces au disque pendant le jeu
-	if( mCacheSize >= rom_chunks )
+	if( mAliveSeg * SEG_CHUNKS >= rom_chunks )
 	{
 		for( u32 i = 0; i < rom_chunks; i += 8 )
 		{
@@ -170,6 +225,7 @@ ROMFileCache::~ROMFileCache()
 	FinishJob();
 	{ extern void DMA_PI_Reset(); DMA_PI_Reset(); }
 	delete mpROMFile;
+	free( mpHot ); free( mpHotMap );
 	for( u32 i = 0; i < mNumSeg; i++ ) free( mpSeg[ i ] );
 	if( sInstance == this ) { sInstance = NULL; std::set_new_handler( NULL ); }
 	delete [] mpChunkInfo;
@@ -347,10 +403,10 @@ bool	ROMFileCache::WaitChunk( u32 chunk )
 bool	ROMFileCache::Prepare( u32 rom_offset, u32 length )
 {
 	while( StepJob( false ) ) {}
-	if( !length ) return true;
+	if( !length || AllHot( rom_offset, length ) ) return true;
 	u32 first = AddressToChunkMapIndex( rom_offset ), last = AddressToChunkMapIndex( rom_offset + length - 1 );
 	if( last >= mChunkMapEntries ) last = mChunkMapEntries - 1;
-	if( last - first + 1 > mCacheSize / 4 ) return true;		// enorme : lecture directe, morceau par morceau
+	if( last - first + 1 > mAliveSeg * SEG_CHUNKS / 4 ) return true;		// enorme : lecture directe, morceau par morceau
 	u32 missing = ~0u;
 	for( u32 c = first; c <= last; c++ )
 	{
@@ -475,7 +531,7 @@ u8 * ROMFileCache::ChunkPtr( u32 idx ) const
 
 bool ROMFileCache::ReleaseSegment()
 {
-	if( mAliveSeg <= MIN_CHUNKS / SEG_CHUNKS ) return false;
+	if( mAliveSeg <= MIN_CHUNKS / SEG_CHUNKS / ( mpHot ? 2 : 1 ) ) return false;
 	FinishJob();
 	u32 seg = mNumSeg;
 	while( seg > 0 && !mpSeg[ seg - 1 ] ) seg--;
@@ -495,3 +551,24 @@ bool ROMFileCache::ReleaseSegment()
 #endif
 	return true;
 }
+
+// Apres une sauvegarde ou un menu : reprend la memoire rendue
+void ROMFileCache::Grow()
+{
+	for( u32 seg = 0; seg < mNumSeg; seg++ )
+	{
+		if( mpSeg[ seg ] ) continue;
+		u8 * p = (u8 *)memalign( 32, SEG_CHUNKS * CHUNK_SIZE );
+		void * test = p ? malloc( RESERVE / 3 ) : NULL;		// le jeu tourne : il a deja pris l'essentiel de sa part
+		if( !test ) { free( p ); break; }
+		free( test );
+		mpSeg[ seg ] = p;
+		mAliveSeg++;
+		for( u32 i = seg * SEG_CHUNKS; i < ( seg + 1 ) * SEG_CHUNKS; i++ ) mpChunkInfo[ i ].LastUseIdx = 0;
+	}
+#ifdef DC_STAT
+	struct mallinfo mi = mallinfo();
+	printf( "[ROMCACHE] %lu tranches sur %lu, occupe %u libre %u\n", mAliveSeg, mNumSeg, (unsigned)mi.uordblks, (unsigned)mi.fordblks );
+#endif
+}
+void Core_CacheGrow() { if( sInstance ) sInstance->Grow(); }

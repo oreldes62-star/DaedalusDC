@@ -1610,8 +1610,12 @@ static void	DLParser_ProcessDList()
 				}
 				CAutoProfile		_auto_profile( *gpProfileItemHandles[ command.cmd ] );
 #endif
+#ifdef DC_DLMAX
+				{ extern u32 CPU_GetVerticalInterruptCount(); static u32 n, fr; if( fr != gRDPFrame ) { fr = gRDPFrame; n = 0; } n++;
+				  const u32 c = command.cmd; if( CPU_GetVerticalInterruptCount() > 2550 && n > DC_DLMAX && ( c == 0xb1 || c == 0xbf || c == 0xb5 || c == 0xe4 || c == 0xe5 || c == 0xf6 ) ) command.cmd0 = 0xE7000000, command.cmd1 = 0; }
+#endif
 #ifdef DC_DUMPVI
-				{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN ) dbgio_printf( "CMD %08lx %08lx\n", command.cmd0, command.cmd1 ); }
+				{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); static u32 dn, dfr; if( dfr != gRDPFrame ) { dfr = gRDPFrame; dn = 0; } if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN && ++dn > DC_DUMPSKIP && ( DC_DUMPSKIP || command.cmd == 0xf6 || command.cmd == 0xf7 || command.cmd == 0xff || command.cmd == 0xed || command.cmd == 0xe4 || command.cmd == 0xb4 || command.cmd == 0xe9 || command.cmd == 0x03 ) ) { dbgio_printf( "CMD %08lx %08lx %lu %lu\n", command.cmd0, command.cmd1, dn, vi ); if( ( command.cmd0 >> 24 ) == 4 && command.cmd1 >= 0x802b8900 && command.cmd1 < 0x802b8a00 ) for( int k = 0; k < 4; k++ ) { const u32 * v = g_pu32RamBase + ( command.cmd1 & 0x7ffffc ) / 4 + k * 4; dbgio_printf( "SOM %08lx %08lx %08lx %08lx\n", v[0], v[1], v[2], v[3] ); } if( ( command.cmd0 >> 24 ) == 1 ) { u32 a = RDPSegAddr( command.cmd1 ); const u32 * v = g_pu32RamBase + ( a & 0x7ffffc ) / 4; dbgio_printf( "MAT" ); for( int k = 0; k < 16; k++ ) dbgio_printf( " %08lx", v[k] ); dbgio_printf( "\n" ); } } }
 #endif
 #ifdef DC_GFXPROF
 				{ static u64 sCmdNs[256]; static u32 sCmdN[256]; static u32 sLastVi;
@@ -1714,6 +1718,14 @@ void DLParser_Process()
 		gRDPTime = u32(now * 1000 / freq);
 	}
 	gRDPFrame++;
+	{
+		// L'image s'est arretee un moment : un chargement, les textures ont pu changer
+		static u32 sLastVi = 0;
+		extern void TextureCache_CheckAll();
+		const u32 vi = CPU_GetVerticalInterruptCount();
+		if( vi - sLastVi > 8 ) TextureCache_CheckAll();
+		sLastVi = vi;
+	}
 
 	// Check if we need to purge
 	//if (gRDPTime - g_dwLastPurgeTimeTime > 5000)
@@ -3564,7 +3576,7 @@ void DLParser_GBI2_Mtx( MicroCodeCommand command )
 	PVRRenderer::EMatrixLoadStyle nLoadCommand = (dwCommand & G_ZMTX_LOAD) ? PVRRenderer::MATRIX_LOAD : PVRRenderer::MATRIX_MUL;
 	BOOL bPush = dwCommand & G_ZMTX_NOPUSH ? FALSE : TRUE;
 #ifdef DC_DUMPVI
-	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN ) {
+	{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount(); static u32 dn, dfr; if( dfr != gRDPFrame ) { dfr = gRDPFrame; dn = 0; } if( vi >= DC_DUMPVI && vi < DC_DUMPVI + DC_DUMPN && ++dn > DC_DUMPSKIP && ( DC_DUMPSKIP || command.cmd == 0xf6 || command.cmd == 0xf7 || command.cmd == 0xff || command.cmd == 0xed || command.cmd == 0xe4 || command.cmd == 0xb4 || command.cmd == 0xe9 || command.cmd == 0x03 ) ) {
 	  dbgio_printf( "CMD MTX %02lx\n", dwCommand );
 	  for( int r = 0; r < 4; r++ ) dbgio_printf( "CMD   %d %d %d %d\n", (int)(mat.m[r][0]*1000), (int)(mat.m[r][1]*1000), (int)(mat.m[r][2]*1000), (int)(mat.m[r][3]*1000) ); } }
 #endif

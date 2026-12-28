@@ -98,6 +98,7 @@ struct TextureEntry
 {
 	TextureEntry()
 		:	FrameLastUpdated( 0 )
+		,	FrameLastChanged( gRDPFrame )
 		,	FrameLastUsed( 0 )
 		,	pTexture(NULL)
 		,	pMirroredTexture(NULL)
@@ -144,6 +145,7 @@ struct TextureEntry
 
 	u32			NumUses;			// Total times used (for stats)
 	u32			FrameLastUpdated;	// Frame # that this was last updated
+	u32			FrameLastChanged;	// image ou son contenu a change
 	u32			FrameLastUsed;		// Frame # that this was last used
 
 	CTexture	* pTexture;
@@ -645,6 +647,8 @@ CTexture * ITextureCache::GetTexture(const TextureInfo * pti)
 // If already in table, return cached copy
 // Otherwise, create surfaces, and load texture into memory
 //*************************************************************************************
+static u32 sCheckAllUntil = 0;
+void TextureCache_CheckAll() { sCheckAllUntil = gRDPFrame + 3; }	// apres un chargement
 TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 {
 	//
@@ -669,7 +673,7 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 		const bool fbw = gFbDirtyFrame >= p_entry->FrameLastUpdated && pti->Address < gFbDirtyHi
 			&& pti->Address + pti->Pitch * ( pti->Top + pti->Height ) > gFbDirtyLo;
 		if (!fbw && ( gRDPFrame == p_entry->FrameLastUsed ||
-			( gRDPFrame < p_entry->FrameLastUpdated + gCheckTextureHashFrequency && pti->Width * pti->Height > 256 ) ))
+			( gRDPFrame >= sCheckAllUntil && gRDPFrame < p_entry->FrameLastUpdated + gCheckTextureHashFrequency && pti->Width * pti->Height > 256 ) ))
 		{
 			p_entry->NumUses++;
 			p_entry->FrameLastUsed = gRDPFrame;
@@ -691,6 +695,18 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 			return p_entry;
 		}
 
+		// Une texture changee en annonce d'autres (nouvel ecran) : tout est verifie pendant quelques images.
+		// Sinon des bandes de l'ecran precedent restaient visibles. Les images animees (karts) ne comptent pas :
+		// il faut trois textures restees fixes un moment.
+		{
+			static u32 sN = 0, sFrame = 0;
+			if( gRDPFrame - p_entry->FrameLastChanged > 30 )
+			{
+				if( gRDPFrame - sFrame > 4 ) { sN = 0; sFrame = gRDPFrame; }
+				if( ++sN == 3 ) sCheckAllUntil = gRDPFrame + 3;
+			}
+			p_entry->FrameLastChanged = gRDPFrame;
+		}
 		// The crc needs updating
 		p_entry->HashValue = hash_value;
 		p_entry->FrameLastUpdated = gRDPFrame;

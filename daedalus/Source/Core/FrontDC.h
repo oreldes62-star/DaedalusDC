@@ -40,6 +40,7 @@ void Core_GetSave( int kind, u8 * out );	// octets dans l'ordre N64
 u32  Core_VIPeriodUs();
 u32  Core_CountsPerSecond();
 void Core_FreeTextures();
+void Core_CacheGrow();					// le cache de la ROM reprend la memoire libre
 bool Core_EnsureFree( u32 bytes );	// rend de la memoire (cache de la ROM) si besoin
 typedef bool (*FrontIO)( void * ctx, void * data, u32 size );
 bool Core_StateSave( FrontIO write, void * ctx );

@@ -38,7 +38,7 @@ Pas encore essayé sur une vraie console.
 
 ## Télécharger
 
-Dans le dossier [`releases/`](releases/), une version par sous-dossier (la plus récente : `releases/v31/`) :
+Dans le dossier [`releases/`](releases/), une version par sous-dossier (la plus récente : `releases/v32/`) :
 
 - `DaedalusDC_vXX.zip` : le dossier `disque` prêt à remplir, les sources et l'exécutable
 - `DaedalusDC_vXX_sans_roms.cdi` : image disque avec le menu, **sans aucun jeu**

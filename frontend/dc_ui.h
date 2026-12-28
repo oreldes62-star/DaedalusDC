@@ -4,7 +4,7 @@
    des jeux, reglages, pause. La logique (sauvegardes, etats, son...) reste dans dc_main.cpp. */
 #include "dc_types.h"
 
-#define DAEDALUSDC_VERSION "31"
+#define DAEDALUSDC_VERSION "32"
 
 /* une ligne de reglage : soit une valeur parmi « count », soit un sous-ecran */
 struct UiOption

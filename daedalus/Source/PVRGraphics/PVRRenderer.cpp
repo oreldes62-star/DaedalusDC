@@ -108,6 +108,10 @@ template<> bool CSingleton< PVRRenderer >::Create()
 //
 //*****************************************************************************
 static u32 sRectOrder = 0, sTris3D = 0;
+// Bande opaque remplie par-dessus la 3D (cinema de Mario Kart, separations) : elle doit cacher aussi
+// ce qui est en listes PT et TR, dessinees apres la liste opaque. Elle passe donc en liste TR, qui suit
+// l'ordre d'envoi, et tout ce qui vient ensuite sans Z aussi.
+static bool sBand = false;
 static bool sPreLayer = false;	// sans Z-buffer, avant toute 3D : derriere, dans l'ordre
 
 
@@ -220,7 +224,7 @@ static void KeepEnd()
 
 void PVRRenderer::BeginScene()
 {
-	sRectOrder = 0; sTris3D = 0;
+	sRectOrder = 0; sTris3D = 0; sBand = false;
     // Szene beginnen
     extern u32 gStatWaitUs; u64 t0 = timer_us_gettime64();
     pvr_wait_ready();
@@ -948,6 +952,14 @@ void PVRRenderer::RecompileHeader()
         list = PVR_LIST_PT_POLY;
     else if(m_bAlphaBlendEnable || m_bAlphaTestEnable)
         list = PVR_LIST_TR_POLY;
+    extern bool gRdpOffscreen;
+    if( sBand && !m_bZBuffer && list != PVR_LIST_TR_POLY && !gRdpOffscreen )
+    {
+        if( m_bPunch ) { m_dwAlphaBlendSrc = PVR_BLEND_SRCALPHA; m_dwAlphaBlendDst = PVR_BLEND_INVSRCALPHA; }
+        else           { m_dwAlphaBlendSrc = PVR_BLEND_ONE; m_dwAlphaBlendDst = PVR_BLEND_ZERO; }
+        m_bAlphaBlendEnable = true; m_bPunch = false;
+        list = PVR_LIST_TR_POLY;
+    }
 
     // Zwischen Polygonheader mit Textur und Polygonheader ohne Textur unterscheiden
     extern pvr_ptr_t gRttBindTex; extern u32 gRttBindS, gRttBindT, gRttBindFmt;
@@ -1355,6 +1367,11 @@ bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVe
 			(int)(tex_uv0.x*1000), (int)(tex_uv0.y*1000), (int)(tex_uv1.x*1000), (int)(tex_uv1.y*1000), m_lpsTexture->GetWidth(), m_lpsTexture->GetHeight(), (int)m_fTileWidth, (int)m_fTileHeight, t, a0, a15, t ? t[0] : 0, t ? t[100] : 0 ); } }
 #endif
 	// Erstes Dreieck erstellen
+	// Rectangle qui ne repete pas sa texture : au bord, le lissage ne doit pas aller chercher le bord
+	// oppose (traits entre les morceaux des portraits de Mario Kart)
+	const u32 old_clamp = m_dwUVClamp;
+	if( tex_uv0.x >= 0.0f && tex_uv0.x <= 1.0001f && tex_uv1.x >= 0.0f && tex_uv1.x <= 1.0001f ) m_dwUVClamp |= PVR_UVCLAMP_U;
+	if( tex_uv0.y >= 0.0f && tex_uv0.y <= 1.0001f && tex_uv1.y >= 0.0f && tex_uv1.y <= 1.0001f ) m_dwUVClamp |= PVR_UVCLAMP_V;
     InitRectVertex(m_ucRectBuffer[0], xy0.x,          xy0.y,          tex_uv0.x, tex_uv0.y);
     InitRectVertex(m_ucRectBuffer[1], xy0.x,          xy1.y + edge.y, tex_uv0.x, tex_uv1.y);
     InitRectVertex(m_ucRectBuffer[2], xy1.x + edge.x, xy0.y,          tex_uv1.x, tex_uv0.y);
@@ -1371,6 +1388,7 @@ bool PVRRenderer::TexRect( const tVector2 & xy0, const tVector2 & xy1, const tVe
 	  m_bCullFront = cf; m_bCullBack = cb; }
 
     // Restore state
+	m_dwUVClamp = old_clamp;
 	ZBufferEnable( bZEnabled );
 	SetTextureEnable(bTextureEnable);
 
@@ -1417,6 +1435,11 @@ bool PVRRenderer::TexRectFlip( const tVector2 & xy0, const tVector2 & xy1, const
 	}
 
 	// Erstes Dreieck erstellen
+	// Rectangle qui ne repete pas sa texture : au bord, le lissage ne doit pas aller chercher le bord
+	// oppose (traits entre les morceaux des portraits de Mario Kart)
+	const u32 old_clamp = m_dwUVClamp;
+	if( tex_uv0.x >= 0.0f && tex_uv0.x <= 1.0001f && tex_uv1.x >= 0.0f && tex_uv1.x <= 1.0001f ) m_dwUVClamp |= PVR_UVCLAMP_U;
+	if( tex_uv0.y >= 0.0f && tex_uv0.y <= 1.0001f && tex_uv1.y >= 0.0f && tex_uv1.y <= 1.0001f ) m_dwUVClamp |= PVR_UVCLAMP_V;
     InitRectVertex(m_ucRectBuffer[0], xy0.x,          xy0.y,          tex_uv0.x, tex_uv0.y);
     InitRectVertex(m_ucRectBuffer[1], xy0.x,          xy1.y + edge.y, tex_uv1.x, tex_uv0.y);
     InitRectVertex(m_ucRectBuffer[2], xy1.x + edge.x, xy0.y,          tex_uv0.x, tex_uv1.y);
@@ -1433,6 +1456,7 @@ bool PVRRenderer::TexRectFlip( const tVector2 & xy0, const tVector2 & xy1, const
 	  m_bCullFront = cf; m_bCullBack = cb; }
     
     // Restore state
+	m_dwUVClamp = old_clamp;
 	ZBufferEnable( bZEnabled );
 	SetTextureEnable(bTextureEnable);
 
@@ -1456,6 +1480,12 @@ bool PVRRenderer::FillRect( const tVector2 & xy0, const tVector2 & xy1, u32 colo
 	ZBufferEnable(FALSE);
 
     // Erstes Dreieck erstellen
+	// Une bande seulement : un grand remplissage efface l'image avant une autre scene
+	if( gRDPOtherMode.cycle_type == CYCLE_FILL )
+	{
+		color |= 0xff000000;
+		if( sTris3D && ( xy1.x - xy0.x ) * ( xy1.y - xy0.y ) <= 320.0f * 240.0f / 4.0f ) sBand = true;
+	}
     InitRectVertex(m_ucRectBuffer[0], xy0.x, xy0.y, 0.0f, 0.0f, color);
     InitRectVertex(m_ucRectBuffer[1], xy0.x, xy1.y, 0.0f, 0.0f, color);
     InitRectVertex(m_ucRectBuffer[2], xy1.x, xy0.y, 0.0f, 0.0f, color);
