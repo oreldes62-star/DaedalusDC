@@ -56,6 +56,7 @@ bool Core_StateLoad( FrontIO rd, void * ctx )
 	u32 esize; u8 * eep = Core_EepromRaw( &esize );
 	if( h.eeprom != esize || h.events > 16 ) return false;
 	gStateTouched = true;
+	{ extern void DMA_PI_Finish(); DMA_PI_Finish(); }	// une lecture en cours ecraserait la memoire rechargee
 	bool ok = rd( ctx, &gCPUState, sizeof( gCPUState ) ) && rd( ctx, g_qwCCR, sizeof( g_qwCCR ) )
 		&& rd( ctx, g_TLBs, sizeof( g_TLBs ) ) && rd( ctx, &gAudioHLEState, sizeof( gAudioHLEState ) );
 	if( ok && esize ) ok = rd( ctx, eep, esize );

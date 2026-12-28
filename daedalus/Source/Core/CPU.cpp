@@ -346,6 +346,9 @@ void CPU_Reset( u32 new_pc )
 
 	// Clear event list:
 	CPU_ClearEventList();
+#ifdef DAEDALUS_DC
+	{ extern void DMA_PI_Reset(); DMA_PI_Reset(); }
+#endif
 	CPU_AddEvent(VI_INTR_CYCLES, CPU_EVENT_VBL);
 
 #ifdef DAEDALUS_BREAKPOINTS_ENABLED
