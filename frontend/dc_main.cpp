@@ -24,6 +24,7 @@
 #include "dc_controller.h"
 #include "dc_file_browser.h"
 #include "scherzo_snd_stream.h"
+void HwVoices_Stop();
 #include "utils.h"
 #include "dc_storage.h"
 #include "dc_gamedata.h"
@@ -551,6 +552,7 @@ static volatile bool snd_thread_run = false;
 static kthread_t* snd_thread = NULL;
 static int snd_rate = 0;                   /* 0: stopped */
 
+static volatile uint32 snd_loud = 0;		/* fin du dernier morceau non muet */
 static inline uint32 snd_level() { return snd_wr - snd_rd; }
 
 void Front_AudioPush(const u32* samples, u32 count)
@@ -566,6 +568,7 @@ void Front_AudioPush(const u32* samples, u32 count)
 		uint32 s = samples[k];
 		snd_ring[(w + k) & (SND_RING_FRAMES - 1)] = (s >> 16) | (s << 16);
 	}
+	{ uint32 o = 0; for (uint32 k = 0; k < count; ++k) o |= snd_ring[(w + k) & (SND_RING_FRAMES - 1)]; if (o) snd_loud = w + count; }
 	snd_wr = w + count;
 	/* Le flux AICA est rempli ici, par le fil principal : sous KOS 2.x le
 	   PowerVR garde le verrou des store queues pendant toute une liste, un
@@ -607,7 +610,13 @@ static void* game_get_sound(int bytes_requested, int* bytes_returned)
 		if (want > 66847) want = 66847;		/* 1,02 : rattrape doucement */
 		snd_step += (want - (int32) snd_step) / 8;
 		uint32 r = snd_rd, f = snd_frac;
-		while (n < frames && avail > 0)
+		if (avail > 0 && (int32) (snd_loud - r) <= 0)		/* tout est muet (notes sur la puce) */
+		{
+			int m = (int) ((((int64) (avail - 1) << 16) - f) / snd_step);
+			if (m > frames) m = frames;
+			if (m > 0) { memset(snd_out, 0, m * 4); n = m; f += m * snd_step; }
+		}
+		else while (n < frames && avail > 0)
 		{
 			uint32 i = f >> 16;
 			if ((int) i + 1 >= avail) break;
@@ -688,6 +697,7 @@ static void game_sound_stop()
 		thd_join(snd_thread, NULL);
 		snd_thread = NULL;
 	}
+	HwVoices_Stop();
 	scherzo_snd_stream_stop();
 	scherzo_snd_stream_shutdown();
 	snd_rate = 0;

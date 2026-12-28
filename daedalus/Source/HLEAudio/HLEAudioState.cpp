@@ -726,6 +726,16 @@ void AudioHLEState::Mixer(u16 dmemout, u16 dmemin, s32 gain, u16 count) {
   s16 *out = (s16 *)(Buffer + dmemout);
 
   if (!gain) return;
+  // Entree muette (reverberation vide en son allege, silences) : rien a ajouter
+  if (!((dmemin | count) & 3)) {
+    const u32 *w = (const u32 *)in, *e = w + (count >> 2);
+    if (gAudioHalf) {
+      // La reverberation qui n'est plus alimentee ne tombe jamais a zero (arrondi vers le bas) : -4 a 3 vaut silence
+      while (w != e && !((*w + 0x00040004) & 0xFFF8FFF8)) w++;
+    } else
+      while (w != e && !*w) w++;
+    if (w == e) return;
+  }
   if (gAudioHalf && !((dmemin | dmemout | count) & 3)) {
     const s32 *wi = (const s32 *)in; u32 *wo = (u32 *)out;
     const s32 g2 = gain * 2;

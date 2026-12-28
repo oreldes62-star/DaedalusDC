@@ -18,7 +18,13 @@
 #include <dc/sound/sound.h>
 #include <dc/sound/stream.h>
 
+#include <dc/spu.h>
 #include "scherzo_snd_stream.h"
+
+extern "C" {
+extern const int hv_fw_size;
+extern const unsigned char hv_fw_data[];
+}
 
 /* Per-channel buffer in AICA RAM. KOS refills it by halves, so the
    latency is about half of it. It is sized for ~50 ms of sound at the
@@ -69,6 +75,13 @@ int scherzo_snd_stream_init(void *(*callback)(int, int *))
 			dbglog(DBG_ERROR, "snd-dc: snd_stream_init() failed\n");
 			return -1;
 		}
+		/* Our own sound chip program (aica/): same interface as the KOS one,
+		   plus the hardware voices used by HwVoices.cpp. */
+		spu_disable();
+		spu_memset_sq(0, 0, 0x30000);
+		spu_memload_sq(0, (void *) hv_fw_data, hv_fw_size);
+		spu_enable();
+		thd_sleep(10);
 		stream_lib_ready = 1;
 	}
 

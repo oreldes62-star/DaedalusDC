@@ -19,7 +19,7 @@ B ?= build
 OPT ?= -O2
 DEFS := -DDAEDALUS_DC -DDAEDALUS_RELEASE_BUILD -DNDEBUG $(XDEFS)
 FLAGS := $(KOS_CFLAGS) $(OPT) $(DEFS) -fno-strict-aliasing -fwrapv -fpermissive -w -std=gnu++17 -fno-exceptions -fno-rtti -I$S -Idaedcommon/Include -Idaedcommon
-OBJS := $(patsubst %.cpp,$B/%.o,$(SRCS)) $B/frontend/utils.o $B/romdisk.o
+OBJS := $(patsubst %.cpp,$B/%.o,$(SRCS)) $B/frontend/utils.o $B/romdisk.o $B/aica/aica_fw.o
 LIBS := -lparallax -lkmg -lvorbis -logg -lz -lm -lkosfat -lkosutils
 # libparallax, libkmg, libvorbis, libogg, zlib : kos-ports, ou LIBDIR/INCDIR
 FLAGS += $(EXTRA)
@@ -34,6 +34,10 @@ $B/frontend/%.o: FLAGS += -Ifrontend
 $B/frontend/utils.o: frontend/utils.c
 	@mkdir -p $(dir $@)
 	kos-cc $(KOS_CFLAGS) -O2 -w $(EXTRA) -Ifrontend -c $< -o $@
+# Programme de la puce sonore (source : aica/, recompile par aica/build.sh)
+$B/aica/aica_fw.o: aica/aica_fw.c
+	@mkdir -p $(dir $@)
+	kos-cc $(KOS_CFLAGS) -c $< -o $@
 $B/romdisk.o: $(wildcard frontend/romdisk/fonts/*)
 	$(KOS_GENROMFS) -f $B/romdisk.img -d frontend/romdisk -v > /dev/null
 	$(KOS_BASE)/utils/bin2c/bin2c $B/romdisk.img $B/romdisk_tmp.c romdisk

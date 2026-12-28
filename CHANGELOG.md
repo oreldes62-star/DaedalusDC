@@ -1,5 +1,18 @@
 # Journal des versions
 
+## Nouveautes de la version 29 (son sur la puce sonore)
+- Zelda : dans les moments lourds, les notes et bruitages ne sont plus melanges par
+  le processeur principal mais joues par la puce sonore de la Dreamcast (AICA), deux
+  voies materielles par note, 23 notes a la fois. Un programme pour son processeur
+  ARM7 (dossier aica/, a partir de celui de KallistiOS) les regle a l'heure juste.
+  Les aigus sont complets, contrairement au son allege des versions 26 a 28.
+  La reverberation est coupee pendant ces moments, comme avant.
+- La reverberation a vide n'est plus calculee.
+- Mesures Flycast, images par seconde, v28 -> v29 : intro de Zelda 10,6 -> 12,7
+  (moments les plus lents 6,3 -> 8,9) ; foret Kokiri 13,2 -> 15,0 (7,5 -> 12,8).
+  Le son ne prend plus que 129 ms par seconde au lieu de 203 dans l'intro.
+  Charge estimee de l'ARM7 : 45 % au plus.
+
 ## Nouveautes de la version 28 (regularite)
 - Le son allege des moments lourds s'arretait au premier repit et le jeu rechutait
   aussitot. Il reste maintenant actif tant que des images sautent souvent, et ne se

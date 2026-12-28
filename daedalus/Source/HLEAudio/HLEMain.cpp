@@ -26,6 +26,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //
 
 #include "Base/Types.h"
+#include "HwVoices.h"
+extern bool gAudioLag, gAudioHalf, gAudioEco, isMKABI;
 #include <cstring>
 #include <kos/dbgio.h>
 
@@ -150,6 +152,17 @@ void Audio_Ucode() {
   u32 *p_alist = (u32 *)(g_pu8RamBase + ((uintptr_t)pTask->t.data_ptr & 0x00FFFFFF));
   u32 ucode_size = (pTask->t.data_size >> 3); // ABI5 can return 0 here!!!
 
+#ifdef DC_FORCELAG
+  gAudioLag = true;
+#endif
+#ifndef DC_NOHWVOICES
+  // En retard : les notes passent sur la puce sonore (Zelda et jeux au meme programme de son)
+  #ifdef DC_HWFORCE
+  gAudioLag = gAudioHalf = true;
+#endif
+  HwVoices_BeginList( ( gAudioLag || gAudioEco ) && ABI == ABI2 && !isMKABI );
+#endif
+
   while (ucode_size) {
     AudioHLECommand command;
     command.cmd0 = *p_alist++;
@@ -160,6 +173,14 @@ void Audio_Ucode() {
       ABI[command.cmd](command);
       gAudCmdNs[command.cmd & 31] += timer_ns_gettime64() - t0; gAudCmdN[command.cmd & 31]++; }
 #else
+    if( gHwVoices )
+    {
+      if( command.cmd == 5 ) { const u32 took = HwVoices_Note( p_alist - 2, ucode_size ); if( took ) { p_alist += ( took - 1 ) * 2; ucode_size -= took; continue; } }
+#ifdef DC_STAT
+      if( command.cmd == 0x13 ) { extern u32 gHvSoft; gHvSoft++; }
+#endif
+      if( command.cmd == 13 ) HwVoices_EndUpdate( ( command.Abi2Interleave.Count ? command.Abi2Interleave.Count : gAudioHLEState.Count ) >> 1 );
+    }
     ABI[command.cmd](command);
 #endif
 
@@ -167,4 +188,5 @@ void Audio_Ucode() {
 
     // printf("%08X %08X\n",command.cmd0,command.cmd1);
   }
+  HwVoices_EndList();
 }
