@@ -752,7 +752,14 @@ bool Front_LoadSave(int kind, u8* data, u32 size)
 {
 	bool ok = false;
 	rom_crc = Emu_RomKey();
-	if (storage_is_sd())
+#ifdef DC_TESTSAVE
+	{
+		/* tests only: cartridge memory taken from the disc */
+		file_t fd = fs_open("/cd/state.bin", O_RDONLY);
+		if (fd != FILEHND_INVALID) { ok = fs_read(fd, data, size) == (ssize_t) size; fs_close(fd); }
+	}
+#endif
+	if (!ok && storage_is_sd())
 	{
 		char path[0x200];
 		save_path(kind, path, sizeof(path));

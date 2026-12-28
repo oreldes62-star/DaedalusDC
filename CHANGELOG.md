@@ -1,5 +1,13 @@
 # Journal des versions
 
+## Nouveautes de la version 33 (Zelda, Arbre Mojo)
+- Gestes et bruitages de l'Arbre Mojo ajoutes aux donnees chargees au lancement (d'apres une
+  vraie partie). Disque ralenti expres dans Flycast : plus aucune attente du disque dans la
+  premiere salle.
+- Flycast : les blocages reguliers viennent de sa reserve de code (10 Mo), trop petite pour un
+  emulateur dans l'emulateur. Il la vide et retraduit environ 24 000 blocs toutes les 2 secondes
+  dans Zelda. Une vraie Dreamcast n'est pas concernee.
+
 ## Nouveautes de la version 32 (moins de blocages en jeu)
 - La premiere roulade ou le premier coup d'epee de Zelda bloquait le jeu : le geste et ses
   bruitages etaient lus sur le disque a cet instant. Les petits morceaux de cartouche
