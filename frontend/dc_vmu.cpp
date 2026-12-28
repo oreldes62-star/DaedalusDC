@@ -3,7 +3,7 @@
 */
 
 #include "stdlib.h"
-#include "dc_utils.h"
+static const char progname[] = "DaedalusDC";
 #include "dc_vmu.h"
 
 /* ============================================================ */

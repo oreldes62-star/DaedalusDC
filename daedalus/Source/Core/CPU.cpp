@@ -217,11 +217,12 @@ u32  CPU_GetEvents( u32 * out, u32 max )
 void CPU_SetEvents( const u32 * in, u32 n )
 {
 	while( gpFirstCPUEvent ) { CPUEvent * v = gpFirstCPUEvent; gpFirstCPUEvent = v->pNext; delete v; }
-	CPUEvent ** tail = &gpFirstCPUEvent;
+	CPUEvent ** tail = &gpFirstCPUEvent, * prev = NULL;
 	for( u32 i = 0; i < n; i++ )
 	{
 		CPUEvent * e = new CPUEvent;
 		e->mCount = in[ i * 2 ]; e->mEventType = ECPUEventType( in[ i * 2 + 1 ] ); e->pNext = NULL;
+		e->pPrev = prev; prev = e;		// sans lui, le premier ajout perdait des evenements : jeu fige apres un chargement
 		*tail = e; tail = &e->pNext;
 	}
 	R4300SpecialInstruction[ 8 ] = R4300_Special_JR;

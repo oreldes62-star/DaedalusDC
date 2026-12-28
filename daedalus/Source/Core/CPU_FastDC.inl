@@ -56,7 +56,7 @@ static __attribute__((noinline)) void CPU_FastRunDC()
 	FC_LOADSTATE();
 
 #ifndef DC_NO_JIT
-	bool jit = gFrontDynarec && ( SH4::sBuf || SH4::Init() ) && R4300SpecialInstruction[ 8 ] == R4300_Special_JR;
+	bool jit = gFrontDynarec && ( SH4::sEnter || SH4::Init() ) && R4300SpecialInstruction[ 8 ] == R4300_Special_JR;
 	bool try_jit = jit;
 	bool cold = false;		// code froid : interprete jusqu'a la prochaine branche prise
 	u32 * link; u32 flushes, code;

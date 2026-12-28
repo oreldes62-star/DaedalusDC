@@ -963,9 +963,10 @@ static void Reset()
 	sP = sStart; sNLit = 0; sNStub = 0; sAny = false; sLastLink = NULL; sCurSeg = 0;
 	sFlushes++;
 }
+static void Reserve() { if( !sBuf ) sBuf = (u8 *)memalign( 32, JIT_BYTES ); }
 static bool Init()
 {
-	if( !sBuf ) sBuf = (u8 *)memalign( 32, JIT_BYTES );
+	Reserve();
 	if( !sBuf ) return false;
 	sP = (u16 *)sBuf; sNLit = 0;
 
@@ -1234,6 +1235,8 @@ static void VerifyAll()
 	}
 }
 } // namespace SH4
+// Au demarrage : une fois la memoire morcelee, le tampon ne tiendrait plus d'un seul tenant
+void Dynarec_ReserveMemory() { SH4::Reserve(); }
 
 #ifdef DC_DBLVERIFY
 void DblCheck( u32 op )

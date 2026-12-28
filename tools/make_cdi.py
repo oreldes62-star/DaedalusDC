@@ -5,10 +5,9 @@ usage: make_cdi.py [--boxart] <cd_dir> <IP.BIN> <1ST_READ.BIN scrambled> <out.cd
 
 --boxart   first download the covers of the ROMs (fetch_boxart.py)
 
-Menu music: a theme folder may hold music.mp3 (or .wav, .flac, .m4a,
+Menu music: the "menu" folder may hold music.mp3 (or .wav, .flac, .m4a,
 .opus) instead of music.ogg; it is converted to music.ogg on the disc
-image with ffmpeg (must be installed). If both exist, the MP3 (etc.) wins,
-so dropping a music.mp3 in a theme replaces its music.
+image with ffmpeg (must be installed). If both exist, the MP3 (etc.) wins.
 
 Why CDI and not GDI: KallistiOS mounts /cd on the last data track of the
 TOC it reads, which on a GD-ROM is the small low-density track 1, not the
@@ -42,32 +41,24 @@ def find_tool(names):
 MUSIC_SOURCES = (".mp3", ".wav", ".flac", ".m4a", ".opus", ".aac")
 
 
-def convert_theme_music(themes_dir):
-    if not os.path.isdir(themes_dir):
+def convert_menu_music(folder):
+    if not os.path.isdir(folder):
         return
-    ffmpeg = None
-    for theme in sorted(os.listdir(themes_dir)):
-        folder = os.path.join(themes_dir, theme)
-        if not os.path.isdir(folder):
+    for name in sorted(os.listdir(folder)):
+        base, ext = os.path.splitext(name)
+        if base.lower() != "music" or ext.lower() not in MUSIC_SOURCES:
             continue
-        for name in sorted(os.listdir(folder)):
-            base, ext = os.path.splitext(name)
-            if base.lower() != "music" or ext.lower() not in MUSIC_SOURCES:
-                continue
-            if ffmpeg is None:
-                ffmpeg = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
-                if not ffmpeg:
-                    print("make_cdi: ffmpeg not found, %s/%s left as is (only music.ogg is played)"
-                          % (theme, name))
-                    return
-            src = os.path.join(folder, name)
-            dst = os.path.join(folder, "music.ogg")
-            print("make_cdi: %s/%s -> music.ogg" % (theme, name))
-            subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", src, "-vn",
-                            "-ac", "2", "-ar", "44100", "-c:a", "libvorbis", "-q:a", "3", dst],
-                           check=True)
-            os.remove(src)      # only on the copy used for the image
-            break
+        ffmpeg = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
+        if not ffmpeg:
+            print("make_cdi: ffmpeg not found, menu/%s left as is (only music.ogg is played)" % name)
+            return
+        src = os.path.join(folder, name)
+        print("make_cdi: menu/%s -> music.ogg" % name)
+        subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", src, "-vn",
+                        "-ac", "2", "-ar", "44100", "-c:a", "libvorbis", "-q:a", "3",
+                        os.path.join(folder, "music.ogg")], check=True)
+        os.remove(src)      # only on the copy used for the image
+        return
 
 
 def main():
@@ -88,7 +79,7 @@ def main():
         shutil.copytree(cd_dir, data, ignore=shutil.ignore_patterns(
             "IP.BIN", "1ST_READ.BIN", "*.iso", "*.cdi", "*.gdi"))
         shutil.copy(first_read, os.path.join(data, "1ST_READ.BIN"))
-        convert_theme_music(os.path.join(data, "themes"))
+        convert_menu_music(os.path.join(data, "menu"))
         iso = os.path.join(tmp, "data.iso")
         subprocess.run([iso_tool, "-quiet", "-C", "0,%d" % DATA_LBA,
                         "-V", "DAEDALUSDC", "-G", ip_bin, "-l", "-r", "-J", "-joliet-long",

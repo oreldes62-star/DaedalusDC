@@ -3,7 +3,8 @@
 Émulateur **Nintendo 64 pour Dreamcast**, repris et amélioré en 2026.
 
 Base : DaedalusDC R8 de Simpson474 (2008), tiré de Daedalus PSP de StrmnNrmn.
-Son HLE d'Azimer / StrmnNrmn (DaedalusX64). Interface reprise de DreamAdvance / snes-dc.
+Son HLE d'Azimer / StrmnNrmn (DaedalusX64). Menu repris de DreamPSX.
+Police Inter (SIL OFL 1.1).
 Licence **GPL v2** (voir `daedalus/copying.txt`).
 
 > **Aucune ROM n'est fournie, ni dans ce dépôt, ni dans les Releases.**
@@ -18,7 +19,7 @@ Licence **GPL v2** (voir `daedalus/copying.txt`).
 - Saut d'images automatique ou régulier (Steady)
 - Cache de ROM qui prend toute la mémoire libre, lecture anticipée
 - Sauvegardes EEPROM / SRAM / FlashRAM sur VMU ou carte SD, états (save states)
-- Menu complet : liste des jeux, jaquettes, 8 thèmes avec musique, réglages par jeu
+- Menu en français : liste des jeux avec jaquettes, favoris, récents, réglages par jeu, pause, À propos
 
 Le détail version par version est dans [CHANGELOG.md](CHANGELOG.md).
 
@@ -36,10 +37,10 @@ Pas encore essayé sur une vraie console.
 
 ## Télécharger
 
-Dans le dossier [`releases/`](releases/), une version par sous-dossier (la plus récente : `releases/v29/`) :
+Dans le dossier [`releases/`](releases/), une version par sous-dossier (la plus récente : `releases/v30/`) :
 
 - `DaedalusDC_vXX.zip` : le dossier `disque` prêt à remplir, les sources et l'exécutable
-- `DaedalusDC_vXX_sans_roms.cdi` : image disque avec le menu et les thèmes, **sans aucun jeu**
+- `DaedalusDC_vXX_sans_roms.cdi` : image disque avec le menu, **sans aucun jeu**
   (pour essayer le menu ; pour jouer, il faut fabriquer son propre disque, voir ci-dessous)
 
 ## Fabriquer son disque avec ses jeux
@@ -53,7 +54,7 @@ sudo apt install python3 python3-pil genisoimage
 
 1. Décompresse `DaedalusDC_vXX.zip`.
 2. Mets tes ROMs (`.z64`, `.v64` ou `.n64`) dans `disque/roms/`.
-   Tu peux faire des sous-dossiers : le menu les affiche comme des dossiers.
+   Tu peux faire des sous-dossiers : le menu réunit tous les jeux dans une seule liste.
 3. Fabrique l'image :
 
 ```sh
@@ -85,41 +86,19 @@ Ce sont des BMP 24 bits de 256x256 au plus. Deux façons de les avoir :
 - **Tes propres images** : mets un PNG ou JPG nommé comme la ROM dans `disque/boxart/`,
   puis lance `fetch_boxart.py` : il le convertit au lieu de télécharger.
 
-Dans la liste des jeux, **X** passe de la jaquette à l'écran titre et **Y** ajoute un jeu aux favoris.
+Le choix entre jaquettes et écrans titres se fait dans Réglages, « Images des jeux ».
 
-## Thèmes
+## Menu
 
-Chaque thème est un dossier `disque/themes/<Nom>/` qui contient :
+- **Liste des jeux** : A joue, Y ajoute aux favoris, L et R passent de tous les jeux aux favoris
+  puis aux récents, X ouvre les réglages, B reprend la partie en pause.
+- **Pendant le jeu**, L + R + Start : états, capture d'écran (carte SD), réglages, sauvegarde,
+  recommencer, retour à la liste. Saut d'images, textures et manette réglés ici ne valent que pour ce jeu.
+- Les réglages sont enregistrés sur la VMU dès qu'on quitte l'écran.
+- **Réglages, À propos** : version, auteurs, état de la console, rappel des commandes.
 
-| Fichier | Rôle |
-|---|---|
-| `Main.bmp` | fond du menu principal |
-| `Options.bmp` | fond des options, manettes et thèmes |
-| `RomSelect.bmp` | fond de la liste des jeux |
-| `Loading.bmp` | écran de chargement |
-| `splash.bmp` | écran au démarrage |
-| `folder.bmp`, `rom.bmp` | petites icônes de la liste |
-| `theme.xml` | position et couleur des textes, des menus et de la jaquette |
-| `music.ogg` | musique des menus (facultatif) |
-
-Les fonds sont des BMP 24 bits de 320x240 (agrandis à l'écran).
-
-**Créer un thème à partir de tes images** (captures d'écran, dessins…) :
-
-```sh
-python3 sources/tools/make_theme_from_images.py MonTheme image1.png image2.png --music musique.mp3 --cd disque
-```
-
-Avec une seule image, tous les écrans l'utilisent ; avec plusieurs, elles servent dans l'ordre
-au menu principal, aux options, à la liste des jeux, au démarrage et au chargement.
-
-**Changer seulement la musique** : dépose un `music.mp3` (ou `.wav`, `.flac`…) dans le dossier
-du thème ; `make_cdi.py` le convertit en `music.ogg` (il faut `ffmpeg`).
-
-Pour régler finement les textes, copie `theme.xml` d'un thème existant et modifie
-les coordonnées (écran de 640x480) et les couleurs (RRGGBB).
-
-Le thème se choisit dans le menu, écran Themes.
+La musique est `disque/menu/music.ogg`. Pour la changer, dépose un `music.mp3` (ou `.wav`, `.flac`…)
+dans ce dossier ; `make_cdi.py` le convertit (il faut `ffmpeg`). Les thèmes des versions 1 à 29 n'existent plus.
 
 ## Commandes
 
@@ -134,7 +113,7 @@ Le thème se choisit dans le menu, écran Themes.
 | Start | Start |
 | **L + R + Start** | **Menu de l'émulateur** |
 
-Tout se change dans le menu Controller.
+Tout se change dans Réglages, Manette.
 
 ## Sauvegardes
 
@@ -146,7 +125,7 @@ Tout se change dans le menu Controller.
 
 ## Compiler
 
-KallistiOS 2.x (gcc 14) avec les kos-ports libparallax, libkmg, libvorbis, libogg et zlib :
+KallistiOS 2.x (gcc 14) avec les kos-ports libvorbis, libogg et zlib :
 
 ```sh
 make -f Makefile.kos

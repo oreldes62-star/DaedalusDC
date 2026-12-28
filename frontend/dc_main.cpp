@@ -1,14 +1,12 @@
 /* DaedalusDC - Nintendo 64 emulator for the Sega Dreamcast.
 
-   Frontend (themes, menu music, ROM list with box art, recent /
-   favourites, in-game menu, save states, SD card / VMU storage) shared
-   with DreamAdvance and snes-dc. The emulator core (daedalus/) is reached
-   through Core/FrontDC.h and dcmain.cpp only. */
+   Everything around the emulated console: settings, menu music, game saves,
+   save states, speed counter, pause menu. The screens themselves are drawn by
+   dc_ui.cpp. The emulator core (daedalus/) is reached through Core/FrontDC.h
+   and dcmain.cpp only. */
 
-#include "dc_screen.h"
 #include "dc_kos.h"
 #include <sys/time.h>
-#include <plx/font.h>
 #include <vorbis/vorbisfile.h>
 #include <math.h>
 #include <ctype.h>
@@ -17,15 +15,9 @@
 #include <stdarg.h>
 #include <stddef.h>
 
-#include "dc_menu.h"
-#include "dc_utils.h"
-#include "pvr_texture.h"
-#include "XML.h"
-#include "dc_controller.h"
-#include "dc_file_browser.h"
+#include "dc_ui.h"
 #include "scherzo_snd_stream.h"
 void HwVoices_Stop();
-#include "utils.h"
 #include "dc_storage.h"
 #include "dc_gamedata.h"
 #include "dc_vmustate.h"
@@ -47,40 +39,11 @@ extern float gStatVIs;
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
 
-#define SCREEN_WIDTH	640
-#define SCREEN_HEIGHT	480
-#define IN_GAME_COLOR	PVR_PACK_COLOR(1.0, 0.4, 0.4, 0.6)
-#define COLOR_255_TO_FLOAT(base255)	(((float) base255) / ((float) 0xFF))
-
 char rom_filename[0x200];
-const char *progname = "DaedalusDC";
-
 /* ---------------------------------------------------------------------
    Settings */
 
-char theme_dir[0x100];
-plx_font_t* fnt;
-plx_fcxt_t* cxt;
-
-DCMenu main_menu;
-DCMenu options_menu;
-DCMenu controller_menu;
-DCMenu theme_menu;
-DCFileBrowser rom_browser;
-
-CPVRTexture background_texture;
-CPVRTexture* rom_icon = NULL;
-CPVRTexture* folder_icon = NULL;
-
-int32 main_texture_index = -1;
-int32 options_texture_index = -1;
-int32 roms_texture_index = -1;
-int32 controllers_texture_index = -1;
-int32 theme_texture_index = -1;
-int32 load_rom_texture_index = -1;
-
 bool game_loaded = false;
-static bool load_success = false;
 static bool game_pending = false;  /* a new game was chosen: load it */
 bool auto_save = true;
 bool show_fps = false;
@@ -91,22 +54,14 @@ uint8 scanlines_level = 0;
 static bool game_override = false;
 static GameSettings global_gs;
 
-bool has_little = false;
-float little_x = -1, little_y = -1, little_x2 = -1, little_y2 = -1;
 bool in_main_menu_system = false;
 
-static int boxart_x = 395, boxart_y = 80, boxart_w = 230, boxart_h = 300;
-static bool boxart_enabled = true;
 static int last_state_slot = 1;
 
 static uint32 rom_crc = 0;     /* key for per-game data (VMU saves...) */
 
-ScreenAdjustments screen_adjustments = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 1.0f, 1.0f};
-
-void ShowMsg(const char* str);
-void InitTheme();
-void ShowSplashIndex(int32 my_index, uint16 duration, uint16 fade_duration, void (*work_func)() = NULL);
-void ShowSplash(const char* filename, uint16 duration, uint16 fade_duration, void (*work_func)() = NULL);
+/* what the pages of the menu say after a problem */
+static void ShowMsg(const char* title, const char* text = "") { ui_message(title, text); }
 
 #define SETTINGS_VERSION 1
 #define SETTINGS_FILE "daed64.cfg"
@@ -117,14 +72,15 @@ extern bool gJitSafe;
 struct SDaedalusSettings
 {
 	uint16 version;
-	char theme_dir[0x100];
+	char unused[0x100];	/* theme des versions 1 a 29 */
 	uint8 filter, skip, sound, dynarec, mempak;
 	uint8 auto_save, show_fps, menu_music, scanlines, layout;
 	uint8 buttons[PAD_BUTTONS];
 	uint8 nofog;		/* 0 = brouillard PowerVR (defaut, compatible anciennes sauvegardes) */
 	uint8 bigsnd;		/* 1 = grande reserve de son */
 	uint8 jitsafe;		/* 1 = vidage complet du JIT au vidage du cache d'instructions (ancien comportement) */
-	uint8 pad[12];
+	uint8 cover;		/* 1 = ecrans titres au lieu des jaquettes */
+	uint8 pad[11];
 };
 
 /* ---------------------------------------------------------------------
@@ -141,27 +97,11 @@ int32 last_read = 0;
 static int current_section;
 void* interfaceGetSound(int samples_requested, int* samples_returned);
 
-#define SD_THEME_PREFIX "SD: "
-#define SD_ROOT "/sd/daedalusdc"
-
-static const char* theme_root()
-{
-	static char root[0x180];
-	size_t n = strlen(SD_THEME_PREFIX);
-	if (strncmp(theme_dir, SD_THEME_PREFIX, n) == 0)
-		snprintf(root, sizeof(root), SD_ROOT "/themes/%s", theme_dir + n);
-	else
-		snprintf(root, sizeof(root), "/cd/themes/%s", theme_dir);
-	return root;
-}
-
 void StartMusic()
 {
 	if (music_is_playing || !menu_music)
 		return;
-	char ctemp[0x200];
-	sprintf(ctemp, "%s/music.ogg", theme_root());
-	ogg_fp = fopen(ctemp, "rb");
+	ogg_fp = fopen("/cd/menu/music.ogg", "rb");
 	if (!ogg_fp)
 		return;
 	if (ov_open(ogg_fp, &vf, NULL, 0) < 0)
@@ -264,36 +204,39 @@ static void use_game_settings(const GameSettings* g)
 	gFrontFilter = g->filter ? 1 : 0;
 }
 
-void SaveSettings()
+static void fill_settings(SDaedalusSettings* out)
 {
-	char vmu[64], path[128];
-	if (!FindFirstVMU(vmu))
-	{
-		ShowMsg("No VMU found");
-		return;
-	}
 	/* save the global values, not the ones of the running game */
 	GameSettings g;
 	if (game_override)
 		g = global_gs;
 	else
 		fill_game_settings(&g);
-	SDaedalusSettings s;
+	SDaedalusSettings& s = *out;
 	memset(&s, 0, sizeof(s));
 	s.version = SETTINGS_VERSION;
-	strcpy(s.theme_dir, theme_dir);
 	s.filter = g.filter; s.skip = g.skip; s.layout = g.layout;
 	s.sound = !gFrontSound ? 0 : gAudioEco ? 2 : 1; s.bigsnd = gFrontBigSnd; s.jitsafe = gJitSafe; s.dynarec = gFrontDynarec; s.mempak = gFrontMempak;
 	s.auto_save = auto_save; s.show_fps = show_fps; s.menu_music = menu_music;
 	s.scanlines = scanlines_level;
 	{ extern bool gHwFog; s.nofog = !gHwFog; }
+	s.cover = boxart_get_mode();
 	memcpy(s.buttons, pad_custom, PAD_BUTTONS);
+}
+
+static bool SaveSettings()
+{
+	char vmu[64], path[128];
+	if (!FindFirstVMU(vmu))
+		return false;
+	SDaedalusSettings s;
+	fill_settings(&s);
 	sprintf(path, "%s/" SETTINGS_FILE, vmu);
 	FILE* fp = fopen(path, "wb");
 	bool ok = fp && fwrite(&s, sizeof(s), 1, fp) == 1;
 	if (fp)
 		ok = fclose(fp) == 0 && ok;
-	ShowMsg(ok ? "Settings saved to the VMU" : "Error writing settings on the VMU");
+	return ok;
 }
 
 void LoadSettings()
@@ -311,8 +254,6 @@ void LoadSettings()
 	fclose(fp);
 	if (s.version != SETTINGS_VERSION || n < sizeof(s))
 		return;
-	s.theme_dir[sizeof(s.theme_dir) - 1] = 0;
-	strcpy(theme_dir, s.theme_dir);
 	GameSettings g;
 	g.filter = s.filter; g.skip = s.skip; g.layout = s.layout;
 	use_game_settings(&g);
@@ -320,6 +261,7 @@ void LoadSettings()
 	auto_save = s.auto_save; show_fps = s.show_fps; menu_music = s.menu_music;
 	scanlines_level = s.scanlines <= 3 ? s.scanlines : 0;
 	{ extern bool gHwFog; gHwFog = !s.nofog; }
+	boxart_set_mode(s.cover == 1);
 	for (int k = 0; k < PAD_BUTTONS; ++k)
 		pad_custom[k] = s.buttons[k] < ACT_COUNT ? s.buttons[k] : ACT_NONE;
 }
@@ -427,7 +369,7 @@ static void fps_update()
 	unsigned shown = (unsigned) (fps_drawn * 1000ull / elapsed);
 	unsigned speed = (unsigned) ((uint64) fps_vis * Core_VIPeriodUs() / (elapsed * 10));
 	unsigned snd = fps_snd_req ? (unsigned) (100ull * (fps_snd_req - fps_snd_under) / fps_snd_req) : 0;
-	sprintf(fps_text, "%u fps  speed %u%%  snd %u%%", shown, speed, snd);
+	sprintf(fps_text, "%u images/s · vitesse %u %% · son %u %%", shown, speed, snd);
 #ifdef DC_STAT
 	printf("[FPS] %s lag=%lu trous=%lu eco=%d\n", fps_text, (unsigned long) gFrontLagUs, (unsigned long) fps_snd_gaps, (int) gAudioLag);
 #endif
@@ -437,23 +379,15 @@ static void fps_update()
 }
 
 /* Short message over the game (top left), for a few seconds */
-static char toast_text[64] = "";
+static char toast_text[80] = "";
 static uint64 toast_until = 0;
+static bool toast_warn = false;
 
-static void toast(const char* msg, uint32 ms = 2500)
+static void toast(const char* msg, uint32 ms = 2500, bool warn = false)
 {
 	snprintf(toast_text, sizeof(toast_text), "%s", msg);
 	toast_until = timer_ms_gettime64() + ms;
-}
-
-static void overlay_text(const char* msg, float y, uint32 color)
-{
-	float oldsize = cxt->size;
-	cxt->size = 24.0f;
-	point_t pos;
-	pos.x = 24; pos.y = y; pos.z = 50;
-	DrawStringWithBorder(msg, cxt, pos, color, PVR_PACK_COLOR(1.0f, 0, 0, 0));
-	cxt->size = oldsize;
+	toast_warn = warn;
 }
 
 /* called by the renderer at the end of each frame, TR list open */
@@ -462,9 +396,9 @@ void Front_Overlay()
 	++fps_drawn;
 	scanlines_draw();
 	if (show_fps && fps_text[0])
-		overlay_text(fps_text, 460, 0xffffff00);
+		ui_overlay_speed(fps_text);
 	if (toast_text[0] && timer_ms_gettime64() < toast_until)
-		overlay_text(toast_text, 44, 0xffffffff);
+		ui_overlay_notice(toast_text, toast_warn);
 }
 
 /* Frameskip. The game is told that the picture is done, but nothing is
@@ -847,12 +781,12 @@ static void flush_saves()
 			else if (r > 0 && done == 0) done = 1;
 		}
 	if (done > 0)
-		toast(storage_is_sd() ? "Game saved (SD card)" : "Game saved (VMU)");
+		toast(storage_is_sd() ? "Partie sauvegardée (carte SD)" : "Partie sauvegardée (VMU)");
 	else if (done < 0)
 	{
 		/* Une seule fois par partie : le jeu reecrit souvent sa sauvegarde */
 		if (!warned_once)
-			toast(storage_is_sd() || vmustate_available() ? "Game NOT saved: VMU full?" : "Game NOT saved: no VMU", 6000);
+			toast(storage_is_sd() || vmustate_available() ? "Partie NON sauvegardée : VMU pleine ?" : "Partie NON sauvegardée : pas de VMU", 6000, true);
 		warned_once = true;
 	}
 #ifdef DC_STAT
@@ -903,7 +837,8 @@ static bool state_out_full(StateStream* s)      /* output chunk done */
 		if (n == CHUNK || s->z.next_out == NULL)
 		{
 			uint32 k = s->pos / CHUNK;
-			/* leave some memory to the game */
+			/* the ROM cache gives memory back when there is none left */
+			Core_EnsureFree(CHUNK + 64 * 1024);
 			if (k >= 64 || !(mem_state[k] = (uint8*) malloc(CHUNK)))
 				return false;
 			s->z.next_out = mem_state[k];
@@ -981,26 +916,6 @@ static bool slot_used(int k)
 	return storage_file_exists(path);
 }
 
-/* one line in the middle of the screen while something long runs */
-static void ShowBusy(const char* str)
-{
-	float l, u, r, d;
-	plx_fcxt_str_metrics(cxt, str, &l, &u, &r, &d);
-	point_t pos;
-	pos.x = (640.0f - r) / 2; pos.y = 250; pos.z = 45;
-	for (int k = 0; k < 2; ++k)
-	{
-		pvr_wait_ready();
-		pvr_scene_begin();
-		pvr_list_begin(PVR_LIST_TR_POLY);
-		if (have_picture())
-			draw_picture(0, 0, 640, 480, 0xff606070, 1.0f);
-		DrawStringWithBorder(str, cxt, pos, 0xffffffff, PVR_PACK_COLOR(1.0f, 0, 0, 0));
-		pvr_list_finish();
-		pvr_scene_finish();
-	}
-}
-
 /* average of 4x4 pixels of the picture in video memory */
 static void make_thumb(uint16* out)
 {
@@ -1022,7 +937,7 @@ static bool state_save(int slot)
 {
 	char path[0x200], msg[64];
 	bool sd = storage_is_sd();
-	ShowBusy("Saving state...");
+	ui_busy("Sauvegarde de l'état…");
 	StateStream s;
 	memset(&s, 0, sizeof(s));
 	bool ok = true;
@@ -1035,6 +950,7 @@ static bool state_save(int slot)
 	}
 	else
 		mem_state_free();
+	Core_EnsureFree(512 * 1024);	/* zlib and the thumbnail */
 	uint16* thumb = (uint16*) malloc(THUMB_W * THUMB_H * 2);
 	bool z = ok && thumb && deflateInit2(&s.z, 1, Z_DEFLATED, 15, 8, Z_DEFAULT_STRATEGY) == Z_OK;
 	ok = z && state_out_full(&s);
@@ -1078,12 +994,12 @@ static bool state_save(int slot)
 #endif
 	if (ok)
 	{
-		if (sd) sprintf(msg, "State %i saved (SD card)", slot);
-		else strcpy(msg, "State kept until power off");
+		if (sd) sprintf(msg, "État %i sauvé (carte SD)", slot);
+		else strcpy(msg, "État gardé jusqu'à l'extinction");
 		toast(msg, 3500);
 	}
 	else
-		ShowMsg(sd ? "Could not write the state" : "Not enough memory for the state");
+		ShowMsg("État non sauvé", sd ? "L'écriture sur la carte SD a échoué." : "Il ne reste pas assez de mémoire.");
 	return ok;
 }
 
@@ -1092,6 +1008,7 @@ static bool state_read(int slot, uint16* out)
 {
 	StateStream s;
 	memset(&s, 0, sizeof(s));
+	Core_EnsureFree(256 * 1024);
 	if (storage_is_sd())
 	{
 		char path[0x200];
@@ -1128,25 +1045,25 @@ static bool state_load(int slot)
 	gStateTouched = false;
 	if (!slot_used(slot))
 	{
-		ShowMsg("This slot is empty");
+		ShowMsg("Emplacement vide", "Aucun état n'a encore été sauvé ici.");
 		return false;
 	}
-	ShowBusy("Loading state...");
+	ui_busy("Chargement de l'état…");
 	bool ok = state_read(slot, NULL);
 #ifdef DC_STAT
 	printf("[STATE] load ok=%d\n", ok);
 #endif
 	if (ok)
-		toast("State loaded");
+		toast("État chargé");
 	else if (gStateTouched)
 	{
 		/* the memory of the game is half replaced: start it again */
-		ShowMsg("Damaged state: the game restarts");
+		ShowMsg("État abîmé", "Le jeu doit recommencer depuis le début.");
 		Emu_Reset();
 	}
 	else
 	{
-		ShowMsg("This state cannot be read");
+		ShowMsg("État illisible", "Le fichier est abîmé ou vient d'une autre version.");
 		return false;
 	}
 	return true;
@@ -1169,13 +1086,13 @@ static void thumb_free()
 	thumb_slot = -1;
 }
 
-static void thumb_draw(int slot)
+static bool thumb_draw(int slot, float x, float y, float w, float h)
 {
 	if (!thumb_tex)
 	{
 		thumb_tex = pvr_mem_malloc(256 * 128 * 2);
 		if (!thumb_tex)
-			return;
+			return false;
 		pvr_poly_cxt_t c;
 		pvr_poly_cxt_txr(&c, PVR_LIST_TR_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED, 256, 128, thumb_tex, PVR_FILTER_BILINEAR);
 		pvr_poly_compile(&thumb_hdr, &c);
@@ -1198,72 +1115,43 @@ static void thumb_draw(int slot)
 		free(pic);
 	}
 	if (thumb_ok)
-		commit_quad(&thumb_hdr, 330, 130, 330 + 256, 130 + 192, 0xffffffff, 40.0f, 159.0f / 256.0f, 119.0f / 128.0f);
+		commit_quad(&thumb_hdr, x, y, x + w, y + h, 0xffffffff, 2.1f, 159.0f / 256.0f, 119.0f / 128.0f);
+	return thumb_ok;
 }
 
-void InGameMenuDrawExtra(DCMenu* pMenu)
+/* picture of the game behind the pause menu */
+static bool backdrop()
 {
-	if (have_picture())
-		draw_picture(0, 0, 640, 480, IN_GAME_COLOR, 1.0f);
+	if (!have_picture())
+		return false;
+	draw_picture(0, 0, 640, 480, 0xffffffff, 1.0f);
+	return true;
 }
 
-static void slot_menu_draw(DCMenu* pMenu)
+/* true: back to the game */
+static bool states_screen(bool save)
 {
-	InGameMenuDrawExtra(pMenu);
-	DCMenuItem* it = pMenu->GetItem(0);
-	if (it)
-		thumb_draw(it->m_current_choice + 1);
-}
-
-void OnChooseSaveSlot(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	last_state_slot = value;
-	thumb_slot = -1;
-	if (state_save(value))
-		pMenu->Stop(true);
-}
-
-void OnChooseLoadSlot(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	last_state_slot = value;
-	if (state_load(value))
-		pMenu->Stop(true);
-}
-
-static void slot_menu(DCMenu* pMenu, const char* text, DC_MENU_CALLBACK func)
-{
-	DCMenu m(cxt, pMenu);
-	m.x = 50; m.y = 90; m.depth = 15;
-	m.max_width = SCREEN_WIDTH; m.max_height = SCREEN_HEIGHT - MIN_Y;
-	m.force_callback_on_select = true;
-	m.SetSelectedColor(0xffffd84a);
-	m.SetDrawExtraCallback(slot_menu_draw);
-	DCMenuItem* it = m.AddItem(text, func);
-	it->choice_style = CHOICE_STYLE_BELOW;
-	int slots = storage_is_sd() ? 9 : 1;
+	const int slots = storage_is_sd() ? 9 : 1;
 	if (last_state_slot > slots)
 		last_state_slot = 1;
-	for (int k = 1; k <= slots; ++k)
-	{
-		char t[0x40];
-		sprintf(t, slot_used(k) ? "%i*" : "%i", k);
-		it->AddChoice(t, k, k == last_state_slot);
-	}
-	m.footer = storage_is_sd() ? "Left / Right: slot   A: ok   B: back" : "No SD card: the state is lost at power off";
 	thumb_slot = -1;
-	m.Run();
+	const int slot = ui_slots(save ? "Sauver l'état" : "Charger un état", slots, last_state_slot, slot_used, thumb_draw);
+	bool done = false;
+	if (slot)
+	{
+		last_state_slot = slot;
+		done = save ? state_save(slot) : state_load(slot);
+	}
 	thumb_free();
+	return done;
 }
 
-void OnSaveState(DCMenu* pMenu, DCMenuItem* pMenuItem, int value) { slot_menu(pMenu, "Save to slot:", OnChooseSaveSlot); }
-void OnLoadState(DCMenu* pMenu, DCMenuItem* pMenuItem, int value) { slot_menu(pMenu, "Load from slot:", OnChooseLoadSlot); }
-
 /* Screenshot: 640x480 BMP on the SD card */
-void OnScreenshot(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
+static void take_screenshot()
 {
 	if (!have_picture())
 	{
-		ShowMsg("No picture");
+		ShowMsg("Capture impossible", "Il n'y a pas d'image à enregistrer.");
 		return;
 	}
 	char base[200], name[240], path[0x200], msg[64];
@@ -1310,8 +1198,8 @@ void OnScreenshot(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
 	free(line);
 	storage_sync();
 	if (ok)
-		sprintf(msg, "Screenshot %03d saved (SD card)", n);
-	ShowMsg(ok ? msg : "Could not save the screenshot");
+		sprintf(msg, "Image %03d, dossier « screens » de la carte SD.", n);
+	ShowMsg(ok ? "Capture enregistrée" : "Capture non enregistrée", ok ? msg : "L'écriture sur la carte SD a échoué.");
 }
 
 /* ---------------------------------------------------------------------
@@ -1336,127 +1224,174 @@ static void apply_game_settings()
 	use_game_settings(&g);
 }
 
-/* before a change: keep the global values; after it: write */
-static void game_setting(int* val, int v)
+/* ---------------------------------------------------------------------
+   Settings screens. During a pause, frameskip, textures and buttons only
+   concern the running game; in the list of games they are the usual values. */
+
+static bool in_pause = false;
+static bool game_changed = false;
+
+static void set_game_or_global(int* cur, uint8* global, int v)
 {
-	if (!game_override)
+	if (in_pause)
 	{
-		fill_game_settings(&global_gs);
-		game_override = true;
+		if (!game_override)
+		{
+			fill_game_settings(&global_gs);
+			game_override = true;
+		}
+		*cur = v;
+		game_changed = true;
 	}
-	*val = v;
-	GameSettings g;
-	memset(&g, 0, sizeof(g));
-	g.crc = rom_crc;
-	fill_game_settings(&g);
-	g.used = 1;
-	gamedata_set_game(g);
+	else if (game_override)
+		*global = v;	/* the running game keeps its own value */
+	else
+		*cur = v;
+}
+#define SHOWN(cur, global) (!in_pause && game_override ? (int) (global) : (int) (cur))
+
+extern bool gHwFog;
+static const char* const l_yes[] = { "Non", "Oui" };
+static const char* const l_skip[] = { "Automatique", "Aucun", "1 sur 2", "2 sur 3", "Régulier" };
+static const char* const l_tex[] = { "Pixels", "Lissées" };
+static const char* const l_scan[] = { "Non", "Légères", "Moyennes", "Fortes" };
+static const char* const l_sound[] = { "Coupé", "Normal", "Économique" };
+static const char* const l_buf[] = { "Normale", "Grande" };
+static const char* const l_cpu[] = { "Interpréteur", "Recompileur" };
+static const char* const l_cover[] = { "Jaquettes", "Écrans titres" };
+
+static int g_skip() { return SHOWN(gFrontSkip, global_gs.skip); }
+static void s_skip(int v) { set_game_or_global(&gFrontSkip, &global_gs.skip, v); }
+static int g_tex() { return SHOWN(gFrontFilter, global_gs.filter); }
+static void s_tex(int v) { set_game_or_global(&gFrontFilter, &global_gs.filter, v); }
+static int g_layout() { return SHOWN(pad_layout, global_gs.layout); }
+static void s_layout(int v) { set_game_or_global(&pad_layout, &global_gs.layout, v); }
+static int g_scan() { return scanlines_level; }
+static void s_scan(int v) { scanlines_level = v; }
+static int g_fog() { return gHwFog; }
+static void s_fog(int v) { gHwFog = v != 0; }
+static int g_sound() { return !gFrontSound ? 0 : gAudioEco ? 2 : 1; }
+static void s_sound(int v) { gFrontSound = v != 0; gAudioEco = v == 2; }
+static int g_buf() { return gFrontBigSnd; }
+static void s_buf(int v) { gFrontBigSnd = v != 0; }
+static int g_music() { return menu_music; }
+static void s_music(int v) { menu_music = v != 0; if (!menu_music) StopMusic(); else if (in_main_menu_system) StartMusic(); }
+static int g_fps() { return show_fps; }
+static void s_fps(int v) { show_fps = v != 0; }
+static int g_auto() { return auto_save; }
+static void s_auto(int v) { auto_save = v != 0; }
+static int g_pak() { return gFrontMempak; }
+static void s_pak(int v) { gFrontMempak = v != 0; }
+static int g_cpu() { return gFrontDynarec; }
+static void s_cpu(int v) { gFrontDynarec = v != 0; }
+static int g_cover() { return boxart_get_mode(); }
+static void s_cover(int v) { boxart_set_mode(v); }
+
+/* one button changed: the current layout becomes the personal one */
+template <int K> static int g_btn() { const uint8* m = pad_map(); return m[K] < ACT_COUNT ? m[K] : 0; }
+template <int K> static void s_btn(int v)
+{
+	if (pad_layout != PAD_CUSTOM)
+	{
+		uint8 copy[PAD_BUTTONS];
+		memcpy(copy, pad_map(), PAD_BUTTONS);
+		memcpy(pad_custom, copy, PAD_BUTTONS);
+		s_layout(PAD_CUSTOM);
+		pad_layout = PAD_CUSTOM;
+	}
+	pad_custom[K] = (uint8) v;
+}
+#define BTN(k) { pad_button_names[k], "Changer un bouton crée votre disposition personnelle.", pad_act_names, ACT_COUNT, g_btn<k>, s_btn<k>, NULL }
+
+static void open_pad()
+{
+	const UiOption o[] = {
+		{ "Disposition", "Standard : X = Z. Z sur gâchette : L = Z. Croix N64 : la croix sert de croix, pas de boutons C.", pad_layout_names, PAD_LAYOUTS, g_layout, s_layout, NULL },
+		BTN(0), BTN(1), BTN(2), BTN(3), BTN(4), BTN(5), BTN(6), BTN(7), BTN(8), BTN(9), BTN(10),
+	};
+	ui_options("Manette", o, 1 + PAD_BUTTONS);
 }
 
-void OnGameSkip(DCMenu* m, DCMenuItem* i, int v) { game_setting(&gFrontSkip, v); }
-void OnGameFilter(DCMenu* m, DCMenuItem* i, int v) { game_setting(&gFrontFilter, v); }
-void OnGameLayout(DCMenu* m, DCMenuItem* i, int v) { game_setting(&pad_layout, v); }
-
-static void add_skip_choices(DCMenuItem* it)
+void OpenSettings()
 {
-	static const char* n[5] = { "Auto", "Off", "Skip 1", "Skip 2", "Steady" };
-	for (int k = 0; k < 5; ++k)
-		it->AddChoice(n[k], k, gFrontSkip == k);
-}
-
-static void add_layout_choices(DCMenuItem* it)
-{
-	for (int k = 0; k < PAD_LAYOUTS; ++k)
-		it->AddChoice(pad_layout_names[k], k, pad_layout == k);
-}
-
-void OnGameSettings(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	DCMenu m(cxt, pMenu);
-	m.x = 50; m.y = 90; m.depth = 15;
-	m.max_width = SCREEN_WIDTH; m.max_height = SCREEN_HEIGHT - MIN_Y;
-	m.SetSelectedColor(0xffffd84a);
-	m.SetDrawExtraCallback(InGameMenuDrawExtra);
-	DCMenuItem* it = m.AddItem("Frameskip", OnGameSkip);
-	add_skip_choices(it);
-	it = m.AddItem("Textures", OnGameFilter);
-	it->AddChoice("Smooth", 1, gFrontFilter == 1);
-	it->AddChoice("Pixels", 0, gFrontFilter == 0);
-	it = m.AddItem("Buttons", OnGameLayout);
-	add_layout_choices(it);
-	m.footer = "Saved automatically for this game";
-	m.Run();
+	static const UiOption o[] = {
+		{ "Saut d'images", "Automatique garde la vitesse du jeu. Régulier donne une image plus stable, mais peut ralentir.", l_skip, 5, g_skip, s_skip, NULL },
+		{ "Textures", "Lissées comme sur la Nintendo 64, ou en gros pixels nets.", l_tex, 2, g_tex, s_tex, NULL },
+		{ "Manette", "Rôle de chaque bouton de la manette Dreamcast.", NULL, 0, NULL, NULL, open_pad },
+		{ "Compteur de vitesse", "Affiche les images par seconde, la vitesse du jeu et celle du son en bas de l'écran.", l_yes, 2, g_fps, s_fps, NULL },
+		{ "Son", "Économique : sans réverbération, plus rapide. Coupé : le jeu tourne sans calculer le son.", l_sound, 3, g_sound, s_sound, NULL },
+		{ "Réserve de son", "Grande : moins de coupures quand le jeu ralentit, mais un léger retard du son.", l_buf, 2, g_buf, s_buf, NULL },
+		{ "Brouillard", "Le brouillard des jeux, dessiné par le PowerVR.", l_yes, 2, g_fog, s_fog, NULL },
+		{ "Lignes d'écran", "Imite les lignes sombres d'une vieille télévision.", l_scan, 4, g_scan, s_scan, NULL },
+		{ "Sauvegarde auto", "Écrit la partie sur la VMU ou la carte SD dès que le jeu sauvegarde.", l_yes, 2, g_auto, s_auto, NULL },
+		{ "Controller Pak", "Carte mémoire dans la manette N64. Prend effet au prochain jeu lancé.", l_yes, 2, g_pak, s_pak, NULL },
+		{ "Images des jeux", "Ce que montre la liste des jeux.", l_cover, 2, g_cover, s_cover, NULL },
+		{ "Musique du menu", "Joue une musique dans la liste des jeux.", l_yes, 2, g_music, s_music, NULL },
+		{ "Processeur", "Le recompileur est beaucoup plus rapide. L'interpréteur ne sert qu'aux essais.", l_cpu, 2, g_cpu, s_cpu, NULL },
+		{ "À propos", "Version, auteurs, état de la console et rappel des commandes.", NULL, 0, NULL, NULL, ui_about },
+	};
+	SDaedalusSettings before, after;
+	fill_settings(&before);
+	game_changed = false;
+	ui_options(in_pause ? "Réglages (saut, textures, manette : ce jeu)" : "Réglages", o, sizeof(o) / sizeof(o[0]));
+	if (game_changed)
+	{
+		GameSettings g;
+		memset(&g, 0, sizeof(g));
+		g.crc = rom_crc;
+		fill_game_settings(&g);
+		g.used = 1;
+		gamedata_set_game(g);
+	}
+	fill_settings(&after);
+	if (memcmp(&before, &after, sizeof(before)) != 0)
+	{
+		ui_busy("Enregistrement…");
+		if (!SaveSettings())
+			ShowMsg("Réglages non enregistrés", "Pas de VMU avec de la place : ils seront oubliés à l'extinction de la console.");
+	}
 }
 
 /* ---------------------------------------------------------------------
-   In-game menu (L + R + Start) */
+   Pause menu (L + R + Start) */
 
-static bool want_main_menu = false;
+static bool want_list = false;
 
-void OnResume(DCMenu* pMenu, DCMenuItem* pMenuItem, int value) { pMenu->Stop(); }
-
-void OnReset(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	flush_saves();
-	Emu_Reset();
-	pMenu->Stop();
-}
-
-void OnWriteSave(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
+static void write_save_now()
 {
 	int done = 0;
 	save_dirty = 0;
+	ui_busy("Écriture de la sauvegarde…");
 	for (int k = 0; k < SAVE_KINDS; ++k)
 	{
 		int r = write_save(k, true);
 		if (r < 0) done = -1;
 		else if (r > 0 && done == 0) done = 1;
 	}
-	ShowMsg(done > 0 ? "Game save written" : done < 0 ? "Could not write the game save" : "This game has no save memory");
+	if (done > 0) ShowMsg("Partie sauvegardée", storage_is_sd() ? "Elle est sur la carte SD." : "Elle est sur la VMU.");
+	else if (done < 0) ShowMsg("Partie non sauvegardée", "Branchez une VMU avec de la place, puis réessayez.");
+	else ShowMsg("Rien à sauvegarder", "Ce jeu n'a encore rien écrit dans sa mémoire de sauvegarde.");
 }
 
-void OnQuitToMainMenu(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
+static void PauseMenu()
 {
-	want_main_menu = true;
-	pMenu->Stop(true);
+	in_pause = true;
+	for (bool stay = true; stay; )
+		switch (ui_pause(rom_filename, storage_is_sd()))
+		{
+			case UI_SAVE_STATE: stay = !states_screen(true); break;
+			case UI_LOAD_STATE: stay = !states_screen(false); break;
+			case UI_SCREENSHOT: take_screenshot(); break;
+			case UI_SETTINGS: OpenSettings(); break;
+			case UI_WRITE_SAVE: write_save_now(); break;
+			case UI_RESET: flush_saves(); Emu_Reset(); stay = false; break;
+			case UI_LIST: want_list = true; stay = false; break;
+			default: stay = false; break;
+		}
+	in_pause = false;
 }
 
-static void InGameMenu()
-{
-	DCMenu m(cxt);
-	m.x = 50;
-	m.y = 50;
-	m.depth = 15;
-	m.max_width = SCREEN_WIDTH;
-	m.max_height = SCREEN_HEIGHT - MIN_Y;
-	m.SetSelectedColor(0xffffd84a);
-	m.SetDrawExtraCallback(InGameMenuDrawExtra);
-	m.AddItem("Resume Game", OnResume);
-	m.AddItem("Save State", OnSaveState);
-	m.AddItem("Load State", OnLoadState);
-	if (storage_is_sd())
-		m.AddItem("Screenshot", OnScreenshot);
-	m.AddItem("Write Game Save", OnWriteSave);
-	m.AddItem("Game Settings", OnGameSettings);
-	m.AddItem("Reset Game", OnReset);
-	m.AddItem("Quit to Main Menu", OnQuitToMainMenu);
-	m.Run();
-}
-
-static void wait_buttons_released()
-{
-	DCController* c = &g_controllers[0];
-	for (int n = 0; n < 120; ++n)
-	{
-		c->Poll();
-		if (c->GetLTrig() < 64 && c->GetRTrig() < 64 && !c->IsPressed(CONT_START)
-			&& !c->IsPressed(CONT_A) && !c->IsPressed(CONT_B))
-			break;
-		thd_sleep(16);
-	}
-}
-
-void ShowMainMenu();
+static void ShowGameList();
 
 static uint64 request_time = 0;
 
@@ -1519,20 +1454,15 @@ void Front_Service()
 	/* room for the pictures of the menus */
 	pvr_wait_ready();
 	Core_FreeTextures();
-	wait_buttons_released();
-	want_main_menu = false;
-	InGameMenu();
+	ui_wait_release();
+	want_list = false;
+	PauseMenu();
 	if (auto_save)
 		flush_saves();
-	if (want_main_menu)
-	{
-		in_main_menu_system = true;
-		StartMusic();
-		ShowMainMenu();
-		StopMusic();
-		in_main_menu_system = false;
-	}
-	wait_buttons_released();
+	if (want_list)
+		ShowGameList();
+	ui_wait_release();
+	ui_free_list();
 	picture_free();
 	gFrontRequest = FRONT_NONE;
 	request_time = 0;
@@ -1545,590 +1475,27 @@ void Front_Service()
 }
 
 /* ---------------------------------------------------------------------
-   Splash, theme and main menu */
-
-void ShowSplashIndex(int32 my_index, uint16 duration, uint16 fade_duration, void (*work_func)())
-{
-	pvr_wait_ready();
-	background_texture.SetCurrentIndex(my_index);
-	uint16 fade_step = fade_duration / 60;
-	if (fade_step == 0)
-		fade_step = 1;
-	float alpha_step = 1.0f / ((float) fade_step);
-	float cur_alpha = 0.0f;
-	for (uint16 f = 0; f < (fade_step + 4); ++f)
-	{
-		if (f < fade_step)
-		{
-			cur_alpha = (f == fade_step - 1) ? 1.0f : cur_alpha + alpha_step;
-			if (cur_alpha > 1.0f)
-				cur_alpha = 1.0f;
-		}
-		pvr_wait_ready();
-		pvr_scene_begin();
-		pvr_list_begin(PVR_LIST_TR_POLY);
-		background_texture.DrawFullscreen(10, cur_alpha);
-		pvr_list_finish();
-		pvr_scene_finish();
-	}
-	if (work_func)
-		work_func();
-	else
-		thd_sleep(duration);
-	if (load_success)
-		return;      /* "Loading..." stays until the first picture of the game */
-	for (uint16 f = 0; f < (fade_step + 4); ++f)
-	{
-		if (f < fade_step)
-		{
-			cur_alpha = (f == fade_step - 1) ? 0.0f : cur_alpha - alpha_step;
-			if (cur_alpha < 0.0f)
-				cur_alpha = 0.0f;
-		}
-		pvr_wait_ready();
-		pvr_scene_begin();
-		pvr_list_begin(PVR_LIST_TR_POLY);
-		background_texture.DrawFullscreen(10, cur_alpha);
-		pvr_list_finish();
-		pvr_scene_finish();
-	}
-}
-
-void ShowSplash(const char* filename, uint16 duration, uint16 fade_duration, void (*work_func)())
-{
-	int32 my_index = background_texture.LoadBMP(filename);
-	ShowSplashIndex(my_index, duration, fade_duration, work_func);
-	background_texture.FreeBMP(my_index);
-}
-
-void MainMenuDrawExtra(DCMenu* pMenu)
-{
-	if (main_texture_index >= 0 && background_texture.GetCurrentIndex() != main_texture_index)
-		background_texture.SetCurrentIndex(main_texture_index);
-	if (has_little && game_loaded && have_picture())
-		draw_picture(little_x, little_y, little_x2, little_y2, 0xffffffff, 20.0f);
-}
-
-void OptionsMenuDrawExtra(DCMenu* pMenu)
-{
-	if (options_texture_index >= 0 && background_texture.GetCurrentIndex() != options_texture_index)
-		background_texture.SetCurrentIndex(options_texture_index);
-}
-
-void ControllerMenuDrawExtra(DCMenu* pMenu)
-{
-	if (controllers_texture_index >= 0 && background_texture.GetCurrentIndex() != controllers_texture_index)
-		background_texture.SetCurrentIndex(controllers_texture_index);
-}
-
-void ThemeMenuDrawExtra(DCMenu* pMenu)
-{
-	if (theme_texture_index >= 0 && background_texture.GetCurrentIndex() != theme_texture_index)
-		background_texture.SetCurrentIndex(theme_texture_index);
-}
-
-void RomMenuButton(DCMenu* pMenu, DCMenuItem* item, int button)
-{
-	if (button == CONT_X)
-	{
-		/* box art <-> title screen */
-		boxart_set_mode(boxart_get_mode() ^ 1);
-		return;
-	}
-	if (button != CONT_Y || item->GetSelectCallback() != DCFileBrowser::OnChooseFile)
-		return;
-	char path[0x300];
-	rom_browser.ItemPath(item, path, sizeof(path));
-	bool fav = gamedata_toggle_favorite(path);
-	item->color = fav ? rom_browser.favorite_color : pMenu->GetColor();
-	rom_browser.Invalidate();
-}
-
-void RomMenuDrawExtra(DCMenu* pMenu)
-{
-	if (roms_texture_index >= 0 && background_texture.GetCurrentIndex() != roms_texture_index)
-		background_texture.SetCurrentIndex(roms_texture_index);
-	if (!boxart_enabled)
-		return;
-	DCMenuItem* item = pMenu->GetItem(pMenu->GetCurrentIndex());
-	if (item && item->GetSelectCallback() == DCFileBrowser::OnChooseFile && rom_browser.GetDirectory())
-	{
-		char path[0x300];
-		rom_browser.ItemPath(item, path, sizeof(path));
-		boxart_select(path);
-		for (int k = -1; k <= 1; k += 2)
-		{
-			DCMenuItem* near_item = pMenu->GetItem(pMenu->GetCurrentIndex() + k);
-			if (!near_item || near_item->GetSelectCallback() != DCFileBrowser::OnChooseFile)
-				continue;
-			rom_browser.ItemPath(near_item, path, sizeof(path));
-			boxart_prefetch(path);
-		}
-#ifdef DC_MENULOG
-		{
-			static uint64 last; uint64 now = timer_ms_gettime64();
-			if (last && now - last > 25) printf("[MENU] image de %lu ms\n", (unsigned long) (now - last));
-			last = now;
-		}
-#endif
-		boxart_draw(screen_adjustments.x1 + boxart_x * screen_adjustments.xscale,
-			screen_adjustments.y1 + boxart_y * screen_adjustments.yscale,
-			boxart_w * screen_adjustments.xscale, boxart_h * screen_adjustments.yscale,
-			pMenu->depth + 1);
-	}
-	else
-		boxart_select(NULL);
-}
+   List of games */
 
 static char load_path[0x200];
+static const char* roms_dir = "/cd";
 
-static void LoadROMWorker()
+static void ShowGameList()
 {
-	load_success = Emu_Load(rom_filename);
-}
-
-/* The core stops first if a game runs, then main() loads the new one */
-void OnLoadGame(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	pvr_wait_ready();
-	background_texture.SetCurrentIndex(roms_texture_index);
-	if (!rom_browser.Browse(true))
-		return;
-	snprintf(load_path, sizeof(load_path), "%s", rom_browser.GetChosenFilePath());
-	game_pending = true;
-	pMenu->Stop(true);
-}
-
-/* Options */
-
-/* the menus change the global value, unless the game has its own */
-static void set_global(int* cur, uint8* global, int v)
-{
-	if (game_override)
-		*global = v;
-	else
-		*cur = v;
-}
-
-void OnChangeFilter(DCMenu* m, DCMenuItem* i, int v) { set_global(&gFrontFilter, &global_gs.filter, v); }
-void OnChangeFrameskip(DCMenu* m, DCMenuItem* i, int v) { set_global(&gFrontSkip, &global_gs.skip, v); }
-void OnChangeScanlines(DCMenu* m, DCMenuItem* i, int v) { scanlines_level = v; }
-void OnChangeShowFps(DCMenu* m, DCMenuItem* i, int v) { show_fps = v; }
-void OnChangeAutoSave(DCMenu* m, DCMenuItem* i, int v) { auto_save = v != 0; }
-extern bool gAudioEco, gAudioLag;
-void OnChangeSound(DCMenu* m, DCMenuItem* i, int v) { gFrontSound = v != 0; gAudioEco = v == 2; }
-void OnChangeSndBuf(DCMenu* m, DCMenuItem* i, int v) { gFrontBigSnd = v != 0; }
-void OnChangeJitSafe(DCMenu* m, DCMenuItem* i, int v) { gJitSafe = v != 0; }
-void OnChangeCpu(DCMenu* m, DCMenuItem* i, int v) { gFrontDynarec = v != 0; }
-void OnChangeMempak(DCMenu* m, DCMenuItem* i, int v) { gFrontMempak = v != 0; }
-extern bool gHwFog;
-void OnChangeFog(DCMenu* m, DCMenuItem* i, int v) { gHwFog = v != 0; }
-
-void OnChangeMenuMusic(DCMenu* m, DCMenuItem* i, int v)
-{
-	menu_music = v != 0;
-	if (menu_music)
-		StartMusic();
-	else
-		StopMusic();
-}
-
-void OnOptions(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	pvr_wait_ready();
-	background_texture.SetCurrentIndex(options_texture_index);
-	options_menu.RemoveAllItems();
-	int skip = game_override ? global_gs.skip : gFrontSkip;
-	int filter = game_override ? global_gs.filter : gFrontFilter;
-	DCMenuItem* it = options_menu.AddItem("Frameskip", OnChangeFrameskip);
-	it->AddChoice("Auto", 0, skip == 0);
-	it->AddChoice("Off", 1, skip == 1);
-	it->AddChoice("Skip 1", 2, skip == 2);
-	it->AddChoice("Skip 2", 3, skip == 3);
-	it->AddChoice("Steady", 4, skip == 4);
-	it = options_menu.AddItem("Textures", OnChangeFilter);
-	it->AddChoice("Smooth", 1, filter == 1);
-	it->AddChoice("Pixels", 0, filter == 0);
-	it = options_menu.AddItem("Scanlines", OnChangeScanlines);
-	it->AddChoice("Off", 0, scanlines_level == 0);
-	it->AddChoice("Light", 1, scanlines_level == 1);
-	it->AddChoice("Medium", 2, scanlines_level == 2);
-	it->AddChoice("Strong", 3, scanlines_level == 3);
-	it = options_menu.AddItem("Fog", OnChangeFog);
-	it->AddChoice("On", 1, gHwFog);
-	it->AddChoice("Off", 0, !gHwFog);
-	it = options_menu.AddItem("Sound", OnChangeSound);
-	it->AddChoice("On", 1, gFrontSound && !gAudioEco);
-	it->AddChoice("Eco (no reverb)", 2, gFrontSound && gAudioEco);
-	it->AddChoice("Off (no emulation)", 0, !gFrontSound);
-	it = options_menu.AddItem("Sound Buffer", OnChangeSndBuf);
-	it->AddChoice("Normal", 0, !gFrontBigSnd);
-	it->AddChoice("Large", 1, gFrontBigSnd);
-	it = options_menu.AddItem("Menu Music", OnChangeMenuMusic);
-	it->AddChoice("On", 1, menu_music);
-	it->AddChoice("Off", 0, !menu_music);
-	it = options_menu.AddItem("Show FPS", OnChangeShowFps);
-	it->AddChoice("On", 1, show_fps);
-	it->AddChoice("Off", 0, !show_fps);
-	it = options_menu.AddItem("Auto Save Game", OnChangeAutoSave);
-	it->AddChoice("On", 1, auto_save);
-	it->AddChoice("Off", 0, !auto_save);
-	it = options_menu.AddItem("Controller Pak (next game)", OnChangeMempak);
-	it->AddChoice("Off", 0, !gFrontMempak);
-	it->AddChoice("On", 1, gFrontMempak);
-	it = options_menu.AddItem("CPU", OnChangeCpu);
-	it->AddChoice("Recompiler", 1, gFrontDynarec);
-	it->AddChoice("Interpreter", 0, !gFrontDynarec);
-	options_menu.Run();
-}
-
-static void show_map_in_menu(DCMenu* m)
-{
-	const uint8* map = pad_map();
-	for (int k = 0; k < PAD_BUTTONS; ++k)
-	{
-		DCMenuItem* it = m->GetItem(k + 1);
-		if (it)
-			it->m_current_choice = map[k] < ACT_COUNT ? map[k] : 0;
-	}
-}
-
-void OnChangeLayout(DCMenu* m, DCMenuItem* i, int v)
-{
-	pad_layout = v;
-	if (game_override)
-		global_gs.layout = v;
-	show_map_in_menu(m);
-}
-
-/* one button changed: the current layout becomes the custom one */
-void OnChangeButton(DCMenu* m, DCMenuItem* i, int v)
-{
-	int k = (int) (intptr_t) i->user_data;
-	if (pad_layout != PAD_CUSTOM)
-	{
-		uint8 copy[PAD_BUTTONS];
-		memcpy(copy, pad_map(), PAD_BUTTONS);
-		memcpy(pad_custom, copy, PAD_BUTTONS);
-		pad_layout = PAD_CUSTOM;
-		if (game_override)
-			global_gs.layout = PAD_CUSTOM;
-		DCMenuItem* preset = m->GetItem(0);
-		if (preset)
-			preset->m_current_choice = PAD_CUSTOM;
-	}
-	pad_custom[k] = (uint8) v;
-}
-
-void OnConfigureControllers(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	pvr_wait_ready();
-	background_texture.SetCurrentIndex(controllers_texture_index);
-	controller_menu.RemoveAllItems();
-	controller_menu.double_height = false;
-	DCMenuItem* it = controller_menu.AddItem("Layout", OnChangeLayout);
-	it->choice_style = CHOICE_STYLE_ONE;
-	add_layout_choices(it);
-	for (int k = 0; k < PAD_BUTTONS; ++k)
-	{
-		it = controller_menu.AddItem(pad_button_names[k], OnChangeButton);
-		it->choice_style = CHOICE_STYLE_ONE;
-		it->user_data = (void*) (intptr_t) k;
-		for (int a = 0; a < ACT_COUNT; ++a)
-			it->AddChoice(pad_act_names[a], a, false);
-	}
-	show_map_in_menu(&controller_menu);
-	controller_menu.footer = "Change a button to make your own layout.  L+R+Start: menu";
-	controller_menu.Run();
-}
-
-void OnSaveSettings(DCMenu* pMenu, DCMenuItem* pMenuItem, int value) { SaveSettings(); }
-
-static bool main_menu_leave_to_game = true;
-DCMenu* main_menu_ptr = &main_menu;
-
-void OnSelectTheme(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	StopMusic();
-	strcpy(theme_dir, pMenuItem->GetText());
-	char* cur = strstr(theme_dir, " (current)");
-	if (cur)
-		*cur = '\0';
-	background_texture.FreeAll();
-	char ctemp[0x200];
-	sprintf(ctemp, "%s/splash.bmp", theme_root());
-	ShowSplash(ctemp, 2500, 1500, InitTheme);
-	pMenu->Stop();
-	main_menu_leave_to_game = false;
-	main_menu.Stop();
+	in_main_menu_system = true;
+	if (game_loaded)
+		Core_EnsureFree(768 * 1024);	/* covers and music beside a paused game */
 	StartMusic();
+	if (ui_choose_game(roms_dir, game_loaded, load_path, sizeof(load_path)))
+		game_pending = true;
+	StopMusic();
+	in_main_menu_system = false;
 }
 
-static void list_themes(const char* dir, const char* prefix)
+static void menu_idle()
 {
-	file_t fpd = fs_open(dir, O_DIR | O_RDONLY);
-	if (fpd == FILEHND_INVALID)
-		return;
-	const dirent_t* d;
-	while ((d = fs_readdir(fpd)))
-	{
-		if (d->name[0] == '.')
-			continue;
-		char name[0x100], ctemp[0x120];
-		snprintf(name, sizeof(name), "%s%s", prefix, d->name);
-		if (strcmp(name, theme_dir) == 0)
-		{
-			snprintf(ctemp, sizeof(ctemp), "%s (current)", name);
-			theme_menu.AddItem(ctemp, OnSelectTheme);
-		}
-		else
-			theme_menu.AddItem(name, OnSelectTheme);
-	}
-	fs_close(fpd);
-}
-
-void OnChangeTheme(DCMenu* pMenu, DCMenuItem* pMenuItem, int value)
-{
-	pvr_wait_ready();
-	background_texture.SetCurrentIndex(theme_texture_index);
-	theme_menu.RemoveAllItems();
-	list_themes("/cd/themes", "");
-	if (storage_is_sd())
-		list_themes(SD_ROOT "/themes", SD_THEME_PREFIX);
-	theme_menu.Run();
-}
-
-void ShowMainMenu()
-{
-	do
-	{
-		main_menu_leave_to_game = true;
-		pvr_wait_ready();
-		background_texture.SetCurrentIndex(main_texture_index);
-		main_menu.RemoveAllItems();
-		if (game_loaded)
-			main_menu.AddItem("Resume Play", OnResume);
-		main_menu.AddItem("Select Game", OnLoadGame);
-		main_menu.AddItem("Options", OnOptions);
-		main_menu.AddItem("Controller", OnConfigureControllers);
-		main_menu.AddItem("Save Settings", OnSaveSettings);
-		main_menu.AddItem("Change Theme", OnChangeTheme);
-		main_menu.Run();
-	} while (!game_pending && (!game_loaded || !main_menu_leave_to_game));
-}
-
-void ShowMsg(const char* str)
-{
-	float oldsize = cxt->size;
-	cxt->size = screen_adjustments.yscale * cxt->size;
-	float outleft, outup, outright, outdown;
-	plx_fcxt_str_metrics(cxt, str, &outleft, &outup, &outright, &outdown);
-	point_t pos;
-	pos.x = (640.0f - outright) / 2;
-	pos.y = ((480.0f - outup) / 2) + (outup + 10);
-	pos.z = 15;
-	while (true)
-	{
-		pvr_wait_ready();
-		pvr_scene_begin();
-		pvr_list_begin(PVR_LIST_TR_POLY);
-		DrawStringWithBorder(str, cxt, pos, 0xffffffff, PVR_PACK_COLOR(1.0f, 0, 0, 0));
-		pvr_list_finish();
-		pvr_scene_finish();
-		if (in_main_menu_system)
-			scherzo_snd_stream_poll();
-		g_controllers[0].Poll();
-		if (g_controllers[0].JustPressed(CONT_A) || g_controllers[0].JustPressed(CONT_B))
-			break;
-	}
-	cxt->size = oldsize;
-}
-
-static uint32 theme_border(const char* sz)
-{
-	if (!strcasecmp(sz, "none"))
-		return 0;
-	uint32 c;
-	if (hexstr_to_uint32(sz, &c))
-		return c + 0xFF000000;
-	return 0xFF000000;
-}
-
-void ScreenInit(DCMenu* pMenu, CXML* pXML)
-{
-	const char* sztemp = NULL;
-	char ctemp[0x200];
-	if (!pXML)
-		return;
-	sztemp = pXML->GetAttribute("background");
-	if (sztemp)
-	{
-		sprintf(ctemp, "%s/%s", theme_root(), sztemp);
-		int32 idx = background_texture.LoadBMP(ctemp);
-		pMenu->SetBackground(&background_texture);
-		if (pMenu == &main_menu) main_texture_index = idx;
-		else if (pMenu == rom_browser.GetMenu()) roms_texture_index = idx;
-		else if (pMenu == &options_menu) options_texture_index = idx;
-		else if (pMenu == &controller_menu) controllers_texture_index = idx;
-		else if (pMenu == &theme_menu) theme_texture_index = idx;
-	}
-	CXML* x = pXML->Find("MENU");
-	if (x)
-	{
-		uint32 c;
-		if ((sztemp = x->GetAttribute("x"))) pMenu->x = atoi(sztemp);
-		if ((sztemp = x->GetAttribute("y"))) pMenu->y = atoi(sztemp);
-		if ((sztemp = x->GetAttribute("max_width"))) pMenu->max_width = atoi(sztemp);
-		if ((sztemp = x->GetAttribute("max_height"))) pMenu->max_height = atoi(sztemp);
-		if ((sztemp = x->GetAttribute("color")) && hexstr_to_uint32(sztemp, &c)) pMenu->SetColor(c + 0xFF000000);
-		if ((sztemp = x->GetAttribute("selected_color")) && hexstr_to_uint32(sztemp, &c)) pMenu->SetSelectedColor(c + 0xFF000000);
-		if ((sztemp = x->GetAttribute("font_size"))) pMenu->SetFontSize(atoi(sztemp));
-		if ((sztemp = x->GetAttribute("border"))) pMenu->border_color = theme_border(sztemp);
-	}
-	x = pXML->Find("TITLE");
-	if (x)
-	{
-		uint32 c;
-		if ((sztemp = x->GetAttribute("x"))) pMenu->title_x = atoi(sztemp);
-		if ((sztemp = x->GetAttribute("y"))) pMenu->title_y = atoi(sztemp);
-		if ((sztemp = x->GetAttribute("slant"))) pMenu->title_slant = atoi(sztemp);
-		if ((sztemp = x->GetAttribute("size"))) pMenu->title_size = atoi(sztemp);
-		if ((sztemp = x->GetAttribute("color")) && hexstr_to_uint32(sztemp, &c)) pMenu->title_color = c + 0xFF000000;
-		if ((sztemp = x->GetAttribute("border"))) pMenu->title_border_color = theme_border(sztemp);
-		if ((sztemp = x->GetAttribute("text"))) pMenu->SetTitle(sztemp);
-	}
-}
-
-static void menu_defaults(DCMenu* m, DC_MENU_DRAW_EXTRA_CALLBACK draw)
-{
-	m->SetFontContext(cxt);
-	m->poll_sound_stream = true;
-	m->SetTitle(NULL);
-	m->SetDrawExtraCallback(draw);
-	m->SetSelectedColor(PVR_PACK_COLOR(1.0f, 1.0f, COLOR_255_TO_FLOAT(0xA1), COLOR_255_TO_FLOAT(0x47)));
-	m->title_slant = 0;
-	m->x = 20;
-	m->y = MIN_Y + 20;
-	m->depth = 15;
-	m->max_width = SCREEN_WIDTH;
-	m->max_height = SCREEN_HEIGHT - MIN_Y;
-}
-
-void InitTheme()
-{
-	char ctemp[0x200];
-	sprintf(ctemp, "%s/theme.xml", theme_root());
-	char* szDoc = read_text_file(ctemp);
-	if (!szDoc && strcmp(theme_dir, "default") != 0)
-	{
-		strcpy(theme_dir, "default");
-		sprintf(ctemp, "%s/theme.xml", theme_root());
-		szDoc = read_text_file(ctemp);
-	}
-	if (!szDoc)
-	{
-		ShowMsg("theme.xml not found");
-		return;
-	}
-	CXML* root = CXML::Parse(szDoc);
-	delete[] szDoc;
-	if (!root)
-	{
-		ShowMsg("Error reading theme XML file");
-		return;
-	}
-	const char* sztemp = NULL;
-
-	menu_defaults(&main_menu, MainMenuDrawExtra);
-	has_little = false;
-	CXML* main_xml = root->Find("MAIN_SCREEN");
-	if (main_xml)
-	{
-		ScreenInit(&main_menu, main_xml);
-		CXML* mini = main_xml->Find("PAUSED_MINI");
-		if (mini)
-		{
-			int w = -1, h = -1;
-			if ((sztemp = mini->GetAttribute("x"))) little_x = atoi(sztemp);
-			if ((sztemp = mini->GetAttribute("y"))) little_y = atoi(sztemp);
-			if ((sztemp = mini->GetAttribute("width"))) w = atoi(sztemp);
-			if ((sztemp = mini->GetAttribute("height"))) h = atoi(sztemp);
-			if (little_x >= 0 && little_y >= 0 && w > 0 && h > 0)
-			{
-				little_x2 = little_x + w;
-				little_y2 = little_y + h;
-				has_little = true;
-			}
-		}
-	}
-
-	DCMenu* bm = rom_browser.GetMenu();
-	bm->poll_sound_stream = true;
-	bm->SetTitle(NULL);
-	bm->SetDrawExtraCallback(RomMenuDrawExtra);
-	bm->button_callback = RomMenuButton;
-	bm->footer = "Y: favorite   X: cover / title   L R: letters";
-	bm->letter_jump = true;
-	bm->SetFontContext(cxt);
-	bm->SetFontSize(36.0f);
-	bm->title_slant = 0;
-	bm->x = 20;
-	bm->y = 36;
-	bm->depth = 15;
-	bm->max_width = 464;
-	CXML* rom_xml = root->Find("ROM_SCREEN");
-	if (rom_xml)
-	{
-		ScreenInit(bm, rom_xml);
-		CXML* box = rom_xml->Find("BOXART");
-		if (box)
-		{
-			const char* att;
-			if ((att = box->GetAttribute("x"))) boxart_x = atoi(att);
-			if ((att = box->GetAttribute("y"))) boxart_y = atoi(att);
-			if ((att = box->GetAttribute("width"))) boxart_w = atoi(att);
-			if ((att = box->GetAttribute("height"))) boxart_h = atoi(att);
-			att = box->GetAttribute("enabled");
-			boxart_enabled = !(att && atoi(att) == 0);
-		}
-		if ((sztemp = rom_xml->GetAttribute("folder_icon")))
-		{
-			sprintf(ctemp, "%s/%s", theme_root(), sztemp);
-			delete folder_icon;
-			folder_icon = new CPVRTexture();
-			folder_icon->LoadBMP(ctemp);
-			rom_browser.SetFolderIcon(folder_icon);
-		}
-		if ((sztemp = rom_xml->GetAttribute("rom_icon")))
-		{
-			sprintf(ctemp, "%s/%s", theme_root(), sztemp);
-			delete rom_icon;
-			rom_icon = new CPVRTexture();
-			rom_icon->LoadBMP(ctemp);
-			rom_browser.SetDefaultIcon(rom_icon);
-		}
-		uint32 c;
-		if ((sztemp = rom_xml->GetAttribute("folder_color")) && hexstr_to_uint32(sztemp, &c))
-			rom_browser.directory_color = c + 0xFF000000;
-	}
-
-	menu_defaults(&options_menu, OptionsMenuDrawExtra);
-	options_menu.double_height = true;
-	if (CXML* x = root->Find("OPTIONS_SCREEN"))
-		ScreenInit(&options_menu, x);
-	menu_defaults(&controller_menu, ControllerMenuDrawExtra);
-	if (CXML* x = root->Find("CONTROLLER_SCREEN"))
-		ScreenInit(&controller_menu, x);
-	menu_defaults(&theme_menu, ThemeMenuDrawExtra);
-	if (CXML* x = root->Find("THEME_SCREEN"))
-		ScreenInit(&theme_menu, x);
-	CXML* load_rom_xml = root->Find("LOAD_ROM_IMAGE");
-	if (load_rom_xml && (sztemp = load_rom_xml->GetAttribute("file")))
-	{
-		sprintf(ctemp, "%s/%s", theme_root(), sztemp);
-		load_rom_texture_index = background_texture.LoadBMP(ctemp);
-	}
-	delete root;
+	if (music_is_playing)
+		scherzo_snd_stream_poll();
 }
 
 /* ---------------------------------------------------------------------
@@ -2149,18 +1516,8 @@ static bool dir_exists(const char* dir)
 	return true;
 }
 
-static void main_menu_music()
-{
-	in_main_menu_system = true;
-	StartMusic();
-	ShowMainMenu();
-	StopMusic();
-	in_main_menu_system = false;
-}
-
 int main(int argc, char** argv)
 {
-	strcpy(theme_dir, "default");
 	vid_set_mode(DM_640x480, PM_RGB565);
 	pvr_init(&pvr_params);
 	PVR_SET(PVR_PT_ALPHA_REF, 0x20);	/* decoupe alpha : texels quasi transparents jetes */
@@ -2169,27 +1526,18 @@ int main(int argc, char** argv)
 	pvr_set_zclip(0.0000001f);
 	/* the big blocks of the emulator first, before the heap is cut up */
 	bool core_ok = Emu_Init();
-	dc_maple_init();
 	storage_init();
 	gamedata_load();
 
-	const char* roms = dir_exists("/cd/roms") ? "/cd/roms" : "/cd";
-	rom_browser.SetDirectory(roms);
-	rom_browser.SetHighestDirecty(roms);
-	for (int k = 0; k < 4; ++k)
-		g_controllers[k].SetDevice(dc_maple_controller_info[k].dev);
-
-	fnt = plx_font_load("/rd/fonts/handelgothic.txf");
-	cxt = plx_fcxt_create(fnt, PVR_LIST_TR_POLY);
-	cxt->size = cxt->size * 2.0f;
+	if (dir_exists("/cd/roms"))
+		roms_dir = "/cd/roms";
+	ui_idle = menu_idle;
+	ui_backdrop = backdrop;
+	ui_init();
 	rom_filename[0] = 0;
 	LoadSettings();
-
-	char ctemp[0x200];
-	sprintf(ctemp, "%s/splash.bmp", theme_root());
-	ShowSplash(ctemp, 1500, 1000, InitTheme);
 	if (!core_ok)
-		ShowMsg("Not enough memory for the emulator");
+		ShowMsg("Mémoire insuffisante", "L'émulateur n'a pas pu réserver la mémoire de la Nintendo 64.");
 
 #ifdef DC_AUTOROM
 	strcpy(load_path, DC_AUTOROM);
@@ -2198,7 +1546,7 @@ int main(int argc, char** argv)
 	while (1)
 	{
 		if (!game_pending)
-			main_menu_music();
+			ShowGameList();
 		/* here no game runs */
 		game_pending = false;
 		if (game_loaded)
@@ -2210,23 +1558,20 @@ int main(int argc, char** argv)
 		save_dirty = 0;
 		restore_global_settings();
 		boxart_release();	/* memoire et lecteur rendus au jeu */
+		ui_free_list();
 		strcpy(rom_filename, load_path);
 		rom_crc = 0;
-		load_success = false;
-		ShowSplashIndex(load_rom_texture_index, 0, 0, LoadROMWorker);
-		bool loaded = load_success;
-		load_success = false;
+		ui_loading(rom_filename);
+		bool loaded = Emu_Load(rom_filename);
 		if (!loaded)
 		{
-			snprintf(ctemp, sizeof(ctemp), "Could not load rom: %s", rom_filename);
-			ShowMsg(ctemp);
+			ShowMsg("Ouverture impossible", "Ce fichier n'est pas un jeu Nintendo 64 lisible.");
 			continue;
 		}
 		game_loaded = true;
 		warned_once = false;
 		rom_crc = Emu_RomKey();
 		gamedata_add_recent(rom_filename);
-		rom_browser.Invalidate();
 		apply_game_settings();
 		{
 			/* Ecrans redessines en partie seulement : image N64 conservee */
@@ -2245,7 +1590,7 @@ int main(int argc, char** argv)
 #ifdef DC_TESTSND
 		gFrontSound = DC_TESTSND != 0; gAudioEco = DC_TESTSND == 2;
 #endif
-		toast("L + R + Start: menu", 5000);
+		toast("L + R + Start : menu", 5000);
 		fps_window_start = 0;
 		game_sound_start();
 		Emu_Run();

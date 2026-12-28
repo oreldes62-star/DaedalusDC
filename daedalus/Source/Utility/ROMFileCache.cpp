@@ -35,7 +35,7 @@ namespace
 {
 	static const u32	CHUNK_SIZE = 32 * 1024;
 	static const u32	MIN_CHUNKS = 64;					// 2 Mo
-	static const u32	RESERVE = 3 * 1024 * 1024;		// laisse au reste du programme
+	static const u32	RESERVE = 1152 * 1024;		// laisse au reste du programme (le code recompile a deja sa place)
 	static const u32	READ_AHEAD = 8;
 
 	static const u32	INVALID_ADDRESS = u32( ~0 );
@@ -106,6 +106,9 @@ ROMFileCache::ROMFileCache( ROMFile * p_rom_file )
 		if( test ) { free( test ); break; }
 		free( mpSeg[ --mNumSeg ] );
 	}
+#ifdef DC_MENULOG
+	{ struct mallinfo mi = mallinfo(); printf( "cache ROM %u x 512 Ko, occupe %u libre %u\n", (unsigned)mNumSeg, (unsigned)mi.uordblks, (unsigned)mi.fordblks ); }
+#endif
 	mAliveSeg = mNumSeg;
 	mCacheSize = mNumSeg * SEG_CHUNKS;
 	sInstance = this;

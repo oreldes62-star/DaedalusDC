@@ -29,6 +29,7 @@ bool   gFrontSound = true, gFrontDynarec = true, gFrontMempak = false, gFrontPic
 int    gFrontRequest = FRONT_NONE;
 void * gFrontPicture = NULL;
 
+extern void Dynarec_ReserveMemory();
 bool Emu_Init()
 {
 	dbgio_dev_select( "scif" );
@@ -36,7 +37,9 @@ bool Emu_Init()
 	CDebugConsole::Get()->EnableConsole( false );
 	if( !CRomSettingsDB::Create() ) return false;
 	CRomSettingsDB::Get()->OpenIniFile( g_szDaedalusIniFile );
-	return Memory_Init() && CRomDB::Create() && CInputManager::Create()
+	if( !Memory_Init() ) return false;
+	Dynarec_ReserveMemory();
+	return CRomDB::Create() && CInputManager::Create()
 		&& CInputManager::Get()->Initialise() && CController::Create();
 }
 

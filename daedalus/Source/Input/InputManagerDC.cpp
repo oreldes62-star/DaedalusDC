@@ -22,11 +22,11 @@
 #include "../../../frontend/n64_pad.h"
 extern void Front_MenuCombo();
 
-const char * pad_act_names[ ACT_COUNT ] = { "None", "N64 A", "N64 B", "N64 Z", "N64 L", "N64 R", "Start",
-	"C Up", "C Down", "C Left", "C Right", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Hold: C / D-pad" };
-const char * pad_button_names[ PAD_BUTTONS ] = { "A button", "B button", "X button", "Y button", "Start",
-	"L trigger", "R trigger", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right" };
-const char * pad_layout_names[ PAD_LAYOUTS ] = { "Standard", "Z on trigger", "N64 D-pad", "Custom" };
+const char * pad_act_names[ ACT_COUNT ] = { "Aucun", "A", "B", "Z", "L", "R", "Start",
+	"C haut", "C bas", "C gauche", "C droite", "Croix haut", "Croix bas", "Croix gauche", "Croix droite", "Garder : C / croix" };
+const char * pad_button_names[ PAD_BUTTONS ] = { "Bouton A", "Bouton B", "Bouton X", "Bouton Y", "Start",
+	"Gâchette L", "Gâchette R", "Croix haut", "Croix bas", "Croix gauche", "Croix droite" };
+const char * pad_layout_names[ PAD_LAYOUTS ] = { "Standard", "Z sur gâchette", "Croix N64", "Personnelle" };
 int pad_layout = 0;
 #define DC_CPAD	ACT_CUP, ACT_CDOWN, ACT_CLEFT, ACT_CRIGHT
 #define DC_DPAD	ACT_DUP, ACT_DDOWN, ACT_DLEFT, ACT_DRIGHT

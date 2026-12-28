@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the menu music loops of the DaedalusDC themes (original, synthesized).
+"""Generate the menu music of DaedalusDC (original, synthesized).
 
-    python3 tools/make_music.py cd/themes
+    python3 tools/make_music.py cd/menu [default|Midnight|Sunset|...]
 
-Each theme gets a seamless chiptune loop as music.ogg (needs ffmpeg with
+Writes a seamless chiptune loop as music.ogg (needs ffmpeg with
 libvorbis). The music is made from scratch here: square / triangle / noise
 voices playing a chord progression, a bass line, arpeggios and a melody
 built from the chord tones with a fixed random seed.
@@ -211,15 +211,13 @@ SONGS = {
 
 
 if __name__ == "__main__":
-    root = sys.argv[1] if len(sys.argv) > 1 else "cd/themes"
-    for name, spec in SONGS.items():
-        folder = os.path.join(root, name)
-        if not os.path.isdir(folder):
-            continue
-        song = build(spec["bpm"], spec["prog"], spec["seed"], spec["style"])
-        with tempfile.TemporaryDirectory() as tmp:
-            wav = os.path.join(tmp, "m.wav")
-            song.save(wav)
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-c:a", "libvorbis",
-                            "-q:a", "3", os.path.join(folder, "music.ogg")], check=True)
-        print("music", name, "%.1f s" % (song.n / SR))
+    folder = sys.argv[1] if len(sys.argv) > 1 else "cd/menu"
+    name = sys.argv[2] if len(sys.argv) > 2 else "default"
+    spec = SONGS[name]
+    song = build(spec["bpm"], spec["prog"], spec["seed"], spec["style"])
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = os.path.join(tmp, "m.wav")
+        song.save(wav)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-c:a", "libvorbis",
+                        "-q:a", "3", os.path.join(folder, "music.ogg")], check=True)
+    print("music", name, "%.1f s" % (song.n / SR))
