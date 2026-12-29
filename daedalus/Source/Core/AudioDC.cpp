@@ -3,6 +3,7 @@
 #include "stdafx.h"
 extern u64 Core_TimeUs();
 #include "FrontDC.h"
+#include "DiagDC.h"
 #include "CPU.h"
 #include "Memory.h"
 #include "ROM.h"
@@ -30,6 +31,7 @@ void AudioDC_Reset()
 void AudioDC_ProcessAList()
 {
 	if( !gFrontSound ) return;
+	DIAG( DG_SND );
 	u64 t0 = Core_TimeUs();
 	Audio_Ucode();
 	gStatAudUs += u32( Core_TimeUs() - t0 );

@@ -18,6 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "stdafx.h"
+#include "../Core/DiagDC.h"
 #include <malloc.h>
 #include <new>
 #include <kos/thread.h>
@@ -390,6 +391,7 @@ void	ROMFileCache::FinishJob() { sJobCancel = true; while( StepJob( true ) ) {} 
 // Attend ce bloc, et lui seul : la suite de la lecture continue en arriere-plan
 bool	ROMFileCache::WaitChunk( u32 chunk )
 {
+	DIAG( DG_ROM );
 	for( int tries = 0; tries < 3; tries++ )
 	{
 		if( sJobActive && ( chunk < sJob.chunk + sJobInst || chunk >= sJob.chunk + sJob.count ) ) FinishJob();	// il lit autre chose

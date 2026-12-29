@@ -27,6 +27,7 @@ void HwVoices_Stop();
 typedef unsigned char u8;
 typedef unsigned long u32;
 #include "Core/FrontDC.h"
+#include "Core/DiagDC.h"
 
 bool Emu_Init();
 bool Emu_Load(const char* path);
@@ -405,6 +406,9 @@ static void scanlines_draw()
 	commit_quad(&scan_hdr, 0, 0, 640, 480, ((uint32) alpha[scanlines_level & 3] << 24) | 0xffffff, 40.0f, 1.0f, 60.0f);
 }
 
+#ifdef DC_DIAG
+void Diag_Start(); void Diag_Stop(); void Diag_Drawn(); void Diag_VBlank(unsigned vi_us); void Diag_Draw();
+#endif
 /* FPS counter: pictures drawn, speed of the emulated console, sound on time */
 static uint32 fps_drawn = 0, fps_vis = 0;
 static uint32 fps_snd_req = 0, fps_snd_under = 0, fps_snd_gaps = 0;
@@ -449,8 +453,13 @@ void Front_Overlay()
 {
 	++fps_drawn;
 	scanlines_draw();
+#ifdef DC_DIAG
+	Diag_Drawn();
+	Diag_Draw();
+#else
 	if (show_fps && fps_text[0])
 		ui_overlay_speed(fps_text);
+#endif
 	if (toast_text[0] && timer_ms_gettime64() < toast_until)
 		ui_overlay_notice(toast_text, toast_warn);
 }
@@ -548,6 +557,7 @@ static inline uint32 snd_level() { return snd_wr - snd_rd; }
 
 void Front_AudioPush(const u32* samples, u32 count)
 {
+	DIAG(DG_SND);
 	if (!snd_rate)
 		return;
 	uint32 room = SND_RING_FRAMES - snd_level();
@@ -1487,6 +1497,23 @@ void Front_VBlank()
 	}
 #endif
 	fps_update();
+#ifdef DC_DIAG
+	Diag_VBlank(Core_VIPeriodUs());
+#ifdef DC_DIAGTEST	/* essai sans jeu : une image vide avec le tableau, 5 fois par seconde */
+	{
+		static uint32 n = 0;
+		if (++n % 10 == 0)
+		{
+			DIAG(DG_GFX);
+			{ DIAG(DG_PVR); pvr_wait_ready(); }
+			pvr_scene_begin();
+			pvr_list_begin(PVR_LIST_OP_POLY); pvr_list_finish();
+			pvr_list_begin(PVR_LIST_TR_POLY); Front_Overlay(); pvr_list_finish();
+			pvr_scene_finish();
+		}
+	}
+#endif
+#endif
 	/* la memoire que le jeu laisse sert au cache */
 	++cache_grow;
 	if (cache_grow == 750 || cache_grow == 3000) Core_CacheGrow();
@@ -1741,7 +1768,13 @@ int main(int argc, char** argv)
 		toast("L + R + Start : menu", 5000);
 		fps_window_start = 0;
 		game_sound_start();
+#ifdef DC_DIAG
+		Diag_Start();
+#endif
 		Emu_Run();
+#ifdef DC_DIAG
+		Diag_Stop();
+#endif
 		game_sound_stop();
 		Core_FreeTextures();
 	}

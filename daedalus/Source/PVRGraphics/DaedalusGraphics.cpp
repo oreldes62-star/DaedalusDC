@@ -22,6 +22,7 @@
 // Unique objects simultaneously
 
 #include "stdafx.h"
+#include "../Core/DiagDC.h"
 #include "DaedCritSect.h"
 #include "DaedalusGraphics.h"
 #include "PVRRenderer.h"
@@ -128,6 +129,7 @@ void PSPGraphics_ProcessDisplayList(void)
 	else
 #endif
 	{
+		DIAG( DG_GFX );
 		extern u32 gStatGfxUs; u64 t0 = timer_us_gettime64();
 		DLParser_Process();
 		gStatGfxUs += u32( timer_us_gettime64() - t0 );

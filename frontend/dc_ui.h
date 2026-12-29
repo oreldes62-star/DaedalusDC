@@ -37,6 +37,7 @@ void ui_free_list();                     /* memoire rendue au jeu */
 
 /* par-dessus le jeu, liste translucide ouverte */
 void ui_overlay_speed(const char* text);
+void ui_overlay_diag(const char* const* tab, int rows, const char* const* lines, int count);
 void ui_overlay_notice(const char* text, bool warn);
 
 /* « /cd/roms/Legend of Zelda, The - X (Europe).z64 » -> « The Legend of Zelda - X », « Europe » */

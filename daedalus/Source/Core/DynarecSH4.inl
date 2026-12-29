@@ -15,6 +15,7 @@
 void DblCheck( u32 op );
 #endif
 
+#include "DiagDC.h"
 // Mouchard des blocages (DC_STAT) : temps passe dans chaque tache depuis la derniere trame
 #ifdef DC_STAT
 u32 gHang[ 12 ];		// 0 traduction us, 1 blocs, 2 retraits us, 3 appels, 4 verif us, 5 rom us, 6 segments, 7 dma ko
@@ -1017,7 +1018,7 @@ static bool Init()
 
 static u32 Compile( const u32 pc0, const u32 * ip )
 {
-	HANG( 0 );
+	HANG( 0 ); DIAG( DG_JIT );
 #ifdef DC_JITFULLRESET
 	if( (u8 *)sP > sBuf + JIT_BYTES - 16384 || sNAll > 12000 ) { if( sNAll > 12000 ) sWhyReset[0]++; else sWhyReset[1]++; Reset(); }
 #else
@@ -1196,7 +1197,7 @@ static inline u32 Find( u32 pc, const u32 * ip )
 u32 sDropped;
 static void DropBlocks( u32 s0, u32 s1 )
 {
-	HANG( 2 );
+	HANG( 2 ); DIAG( DG_JIT );
 	const u32 a0 = s0 > 256 ? s0 - 256 : 0;
 	for( u32 page = a0 >> 12; page < 1024 && page <= ( s1 - 1 ) >> 12; page++ )
 	{
@@ -1220,7 +1221,7 @@ static void DropBlocks( u32 s0, u32 s1 )
 u32 sVerified, sVerifyDrops;
 static void VerifyAll()
 {
-	HANG( 4 );
+	HANG( 4 ); DIAG( DG_JIT );
 	for( int k = 0; k < 16384; k++ )
 	{
 		const u32 pc = sAll[k].pc, code = sAll[k].code;
@@ -1237,6 +1238,14 @@ static void VerifyAll()
 } // namespace SH4
 // Au demarrage : une fois la memoire morcelee, le tampon ne tiendrait plus d'un seul tenant
 void Dynarec_ReserveMemory() { SH4::Reserve(); }
+#ifdef DC_DIAG
+void Dynarec_JitRange( uint32_t * lo, uint32_t * hi ) { *lo = (u32)SH4::sBuf & 0x1FFFFFFF; *hi = *lo + SH4::JIT_BYTES; }
+void Dynarec_DiagCounts( uint32_t * blocks, uint32_t * misses, uint32_t * interp )
+{
+	*blocks = SH4::sBlocks; *misses = SH4::sMiss; *interp = SH4::sInterp;
+	SH4::sBlocks = SH4::sMiss = SH4::sInterp = 0;
+}
+#endif
 
 #ifdef DC_DBLVERIFY
 void DblCheck( u32 op )

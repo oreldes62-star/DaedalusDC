@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //  to previously used textures
 
 #include "stdafx.h"
+#include "../Core/DiagDC.h"
 #include <kos/dbgio.h>
 #include <arch/timer.h>
 
@@ -683,7 +684,8 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 		//
 		// Generate and check the current crc
 		//
-		u32 hash_value( GenerateHashValue(pti) );
+		u32 hash_value;
+		{ DIAG( DG_TEX ); hash_value = GenerateHashValue(pti); }
 
 		// Check if the CRCs match, if so return. Don't do this for newly created entries
 		if (p_entry->HashValue == hash_value)
@@ -717,7 +719,7 @@ TextureEntry * ITextureCache::GetEntryAndUpdate(const TextureInfo * pti)
 	//
 	if (p_entry->pTexture != NULL)
 	{
-		DAEDALUS_PROFILE( "Texture Conversion" );
+		DAEDALUS_PROFILE( "Texture Conversion" ); DIAG( DG_TEX );
 #ifdef DC_TEXDUMP
 		{ extern u32 CPU_GetVerticalInterruptCount(); u32 vi = CPU_GetVerticalInterruptCount();
 		  DecompressTexture(p_entry);

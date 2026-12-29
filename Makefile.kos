@@ -30,7 +30,7 @@ $B/$S/HLEAudio/%.o: FLAGS += -I$S/HLEAudio/compat -O3 -funroll-loops
 # fmac arrondit une fois de moins que fmul + fadd : resultats differents de la N64
 $B/$S/Core/NativeFuncs.o: FLAGS += -ffp-contract=off -O3
 $B/$S/Core/StateDC.o: FLAGS += -I$S/HLEAudio/compat
-$B/frontend/%.o: FLAGS += -Ifrontend
+$B/frontend/%.o: FLAGS += -Ifrontend $(FRONT_OPT)
 $B/frontend/utils.o: frontend/utils.c
 	@mkdir -p $(dir $@)
 	kos-cc $(KOS_CFLAGS) -O2 -w $(EXTRA) -Ifrontend -c $< -o $@

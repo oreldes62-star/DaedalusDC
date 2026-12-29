@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include "stdafx.h"
+#include "../Core/DiagDC.h"
 #ifdef DC_GFXPROF
 #include <arch/timer.h>
 extern u64 gGfxProfNs[8]; extern u32 gGfxProfDepth;
@@ -211,7 +212,7 @@ static void KeepEnd()
 	sKeepSlotAddr[s] = sKeepFrameAddr;
 	sKeepSlotTex[s] = sKeepTarget;
 	// Affichage
-	pvr_wait_ready();
+	{ DIAG( DG_PVR ); pvr_wait_ready(); }
 	pvr_scene_begin();
 	pvr_list_begin( PVR_LIST_OP_POLY );
 	KeepQuad( sKeepTex[ sKeepTarget ], PVR_LIST_OP_POLY );
@@ -227,7 +228,7 @@ void PVRRenderer::BeginScene()
 	sRectOrder = 0; sTris3D = 0; sBand = false;
     // Szene beginnen
     extern u32 gStatWaitUs; u64 t0 = timer_us_gettime64();
-    pvr_wait_ready();
+    { DIAG( DG_PVR ); pvr_wait_ready(); }
     gStatWaitUs += u32( timer_us_gettime64() - t0 );
 	// Menu demande : cette image va dans une texture, elle servira de fond
 	if( KeepBegin() ) {}
@@ -1190,7 +1191,7 @@ static void RenderOneRtt( RttTarget & t )
 	static pvr_ptr_t sSrc = NULL;
 	if( !sSrc ) sSrc = pvr_mem_malloc( RTT_DIM * RTT_DIM * 2 );
 	if( !sSrc ) return;
-	pvr_wait_ready();
+	{ DIAG( DG_PVR ); pvr_wait_ready(); }
 	// Contenu actuel de l'image N64 (fonds dessines par le SH4) -> texture source
 	{
 		extern const u8 * RttBgSource( u32 base );
@@ -1239,7 +1240,7 @@ static void RenderOneRtt( RttTarget & t )
 	if( t.ptr[2] != t.base[2] ) sq_cpy( (void *)PVR_TA_INPUT, t.base[2], t.ptr[2] - t.base[2] );
 	pvr_list_finish();
 	pvr_scene_finish();
-	pvr_wait_ready();
+	{ DIAG( DG_PVR ); pvr_wait_ready(); }
 	PVR_SET( PVR_FB_CFG_2, oldCfg );
 	d->cur = nx;
 }

@@ -389,6 +389,26 @@ static void overlay_pill(float x, float y, const char* s, uint32 dot)
 	text(FONT_SMALL, x + left, y + 3, 0, C_TEXT, s);
 	g_fade = fade; g_z = z;
 }
+/* tableau du diagnostic : 5 colonnes, puis des lignes de texte */
+void ui_overlay_diag(const char* const* tab, int rows, const char* const* lines, int count)
+{
+	const float fade = g_fade, z = g_z, lh = 21.0f, x0 = 40.0f, y0 = 36.0f;
+	static const float col[4] = { 250.0f, 316.0f, 382.0f, 460.0f };
+	g_fade = 1.0f; g_z = 50.0f;
+	begin();
+	panel(x0 - 8, y0 - 4, 440, rows * lh + 8, 8, 0xc8101428u);
+	for (int r = 0; r < rows; ++r)
+	{
+		const float y = y0 + r * lh;
+		const uint32 c = r == 0 ? C_STAR : C_WHITE;
+		text(FONT_SMALL, x0, y, 0, c, tab[r * 5]);
+		for (int k = 0; k < 4; ++k) text_right(FONT_SMALL, col[k], y, c, tab[r * 5 + 1 + k]);
+	}
+	const float y1 = y0 + rows * lh + 14;
+	panel(x0 - 8, y1 - 4, 576, count * lh + 8, 8, 0xc8101428u);
+	for (int i = 0; i < count; ++i) text(FONT_SMALL, x0, y1 + i * lh, 560, i < 3 ? C_WHITE : C_STAR, lines[i]);
+	g_fade = fade; g_z = z;
+}
 void ui_overlay_speed(const char* s) { overlay_pill(20, 440, s, 0); }
 void ui_overlay_notice(const char* s, bool warn) { overlay_pill(-1, 24, s, warn ? 0xffe05040u : C_ACCENT); }
 

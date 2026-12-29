@@ -84,6 +84,9 @@ u64 Core_TimeUs()
 	return sClkReal + ( ( ( timer_us_gettime64() - sClkRaw ) * sClkScale ) >> 16 );
 }
 u32 Core_ClockScale() { return sClkScale; }
+#ifdef DC_DIAG
+unsigned Core_DiagClockMHz() { return ( 200u * 65536u + sClkScale / 2 ) / sClkScale; }
+#endif
 void Core_ClockCheck()				// a chaque VI emule, et au demarrage
 {
 	static u32 v0 = 0; static u64 t0 = 0; static bool init = false;

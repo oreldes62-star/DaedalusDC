@@ -1,5 +1,13 @@
 # Journal des versions
 
+## Version de diagnostic (v33 diag 1)
+- Premier essai sur une vraie Dreamcast (200 MHz, GDEMU) : Zelda 4 a 5 images/s, Mario Kart 64
+  5 a 6, vitesse du jeu 71 a 93 %. Les mesures faites dans Flycast etaient trop optimistes.
+- Option de compilation DC_DIAG (`make -f Makefile.kos XDEFS=-DDC_DIAG FRONT_OPT=-Os`) : tableau
+  par-dessus le jeu avec le temps passe dans le processeur N64, la traduction, la 3D, les textures,
+  l'attente du PowerVR, le son et le disque, et la part perdue en attente de la memoire.
+  Sans cette option, rien ne change.
+
 ## Nouveautes de la version 33 (Zelda, Arbre Mojo)
 - Gestes et bruitages de l'Arbre Mojo ajoutes aux donnees chargees au lancement (d'apres une
   vraie partie). Disque ralenti expres dans Flycast : plus aucune attente du disque dans la

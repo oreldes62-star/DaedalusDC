@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 // Stuff to handle Processor
 #include "stdafx.h"
+#include "DiagDC.h"
 
 #include "CPU.h"
 #include "FrontDC.h"
@@ -975,7 +976,7 @@ static void CPU_HANDLE_COUNT_INTERRUPT()
 				s64 d = s64( gNextVIUs - t );
 				if( gNextVIUs == 0 || d > 100000 ) gNextVIUs = t;
 #ifndef DC_BENCH
-				else if( d > 0 ) { u64 t0 = t; while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = Core_TimeUs(); } while( Core_TimeUs() < gNextVIUs ) ; t = gNextVIUs; gSleepUs += u32( t - t0 ); }
+				else if( d > 0 ) { DIAG( DG_IDLE ); u64 t0 = t; while( gNextVIUs > t + 1500 ) { thd_sleep( 1 ); t = Core_TimeUs(); } while( Core_TimeUs() < gNextVIUs ) ; t = gNextVIUs; gSleepUs += u32( t - t0 ); }
 #endif
 				// En retard : on garde une avance de 100 ms a rattraper, pour ne pas
 				// attendre sur les images legeres alors que la moyenne est trop lente
